@@ -1,262 +1,153 @@
 package com.auvra.app.ui.navigation
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.navigationBarsPadding
+import android.content.Intent
+import android.util.Log
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
-import androidx.compose.foundation.background
-import androidx.compose.ui.draw.clip
-import androidx.navigation.NavController
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.auvra.app.ui.screens.player.PlayerViewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.*
 import com.auvra.app.ui.components.MiniPlayer
+import com.auvra.app.ui.components.UpdateDialog
 import com.auvra.app.ui.screens.home.HomeScreen
 import com.auvra.app.ui.screens.library.LibraryScreen
-import com.auvra.app.ui.screens.search.SearchScreen
 import com.auvra.app.ui.screens.player.PlayerScreen
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-
-import android.content.Intent
-import androidx.core.net.toUri
-import android.util.Log
-import androidx.compose.ui.platform.LocalContext
-import com.auvra.app.ui.components.UpdateDialog
+import com.auvra.app.ui.screens.player.PlayerViewModel
+import com.auvra.app.ui.screens.search.SearchScreen
 import com.auvra.app.ui.screens.update.AppUpdateViewModel
+import dev.chrisbanes.haze.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-sealed class Screen(val route: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    object Home : Screen("home", "Home", Icons.Rounded.Home)
-    object Search : Screen("search", "Search", Icons.Rounded.Search)
-    object Library : Screen("library", "Library", Icons.Rounded.LibraryMusic)
+private enum class Tab(val icon: ImageVector) {
+    Home(Icons.Rounded.Home), Search(Icons.Rounded.Search), Library(Icons.Rounded.LibraryMusic)
 }
-
-val items = listOf(
-    Screen.Home,
-    Screen.Search,
-    Screen.Library
-)
 
 @Composable
 fun AuvraNavGraph(
     playerViewModel: PlayerViewModel = hiltViewModel(),
     updateViewModel: AppUpdateViewModel = hiltViewModel()
 ) {
-    val navController = rememberNavController()
-    var isPlayerExpanded by remember { mutableStateOf(false) }
+    val nav = rememberNavController()
+    val entry by nav.currentBackStackEntryAsState()
+    val selected = Tab.entries.firstOrNull { it.name == entry?.destination?.route } ?: Tab.Home
+    val song by playerViewModel.currentSong.collectAsState()
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val haze = remember { HazeState() }
+    val reselect = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
 
-    val currentSong by playerViewModel.currentSong.collectAsState()
-    val isMiniPlayerVisible = currentSong != null && !isPlayerExpanded
-
-    val configuration = LocalConfiguration.current
-    val isTablet = configuration.screenWidthDp >= 600
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            bottomBar = {
-                if (isTablet) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CustomBottomNavigationContent(navController = navController)
-                        
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = isMiniPlayerVisible,
-                            enter = fadeIn(animationSpec = tween(durationMillis = 200)) + 
-                                    slideInHorizontally(
-                                        initialOffsetX = { it / 2 },
-                                        animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing)
-                                    ),
-                            exit = fadeOut(animationSpec = tween(durationMillis = 150)) + 
-                                   slideOutHorizontally(
-                                       targetOffsetX = { it / 2 },
-                                       animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing)
-                                   )
-                        ) {
-                            Row {
-                                Spacer(modifier = Modifier.width(16.dp))
-                                MiniPlayer(
-                                    onPlayerClick = { isPlayerExpanded = true }
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    CustomBottomNavigation(navController = navController)
-                }
-            }
-        ) { innerPadding ->
-            val layoutDirection = LocalLayoutDirection.current
-            val bottomBarPadding = innerPadding.calculateBottomPadding()
-            
-            // Exclude bottom padding from content Box so screens draw behind bottom bar
-            val contentPadding = PaddingValues(
-                start = innerPadding.calculateStartPadding(layoutDirection),
-                top = innerPadding.calculateTopPadding(),
-                end = innerPadding.calculateEndPadding(layoutDirection),
-                bottom = 0.dp
-            )
-
-            // Calculate total bottom padding needed for screen lists to scroll past navbar + MiniPlayer
-            val screenBottomPadding = if (isTablet) {
-                bottomBarPadding
-            } else {
-                bottomBarPadding + if (isMiniPlayerVisible) 76.dp else 0.dp
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(contentPadding)
-            ) {
-                NavHost(
-                    navController = navController,
-                    startDestination = Screen.Home.route,
-                    modifier = Modifier.fillMaxSize(),
-                    enterTransition = {
-                        fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
-                        slideInHorizontally(animationSpec = tween(220, easing = FastOutSlowInEasing)) { it / 12 }
-                    },
-                    exitTransition = {
-                        fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
-                        slideOutHorizontally(animationSpec = tween(180, easing = FastOutSlowInEasing)) { -it / 12 }
-                    },
-                    popEnterTransition = {
-                        fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
-                        slideInHorizontally(animationSpec = tween(220, easing = FastOutSlowInEasing)) { -it / 12 }
-                    },
-                    popExitTransition = {
-                        fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
-                        slideOutHorizontally(animationSpec = tween(180, easing = FastOutSlowInEasing)) { it / 12 }
-                    }
-                ) {
-                    composable(Screen.Home.route) {
-                        HomeScreen(
-                            onPlaySong = { isPlayerExpanded = true },
-                            bottomPadding = screenBottomPadding
-                        )
-                    }
-                    composable(Screen.Search.route) {
-                        SearchScreen(
-                            isPlayerExpanded = isPlayerExpanded,
-                            onPlaySong = { isPlayerExpanded = true },
-                            bottomPadding = screenBottomPadding
-                        )
-                    }
-                    composable(Screen.Library.route) {
-                        LibraryScreen(
-                            isPlayerExpanded = isPlayerExpanded,
-                            onPlaySong = { isPlayerExpanded = true },
-                            bottomPadding = screenBottomPadding
-                        )
-                    }
-                }
-                
-                if (!isTablet) {
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = isMiniPlayerVisible,
-                        enter = fadeIn(animationSpec = tween(durationMillis = 200)) + 
-                                slideInVertically(
-                                    initialOffsetY = { it / 2 },
-                                    animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing)
-                                ),
-                        exit = fadeOut(animationSpec = tween(durationMillis = 150)) + 
-                               slideOutVertically(
-                                   targetOffsetY = { it / 2 },
-                                   animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing)
-                                ),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = bottomBarPadding - 4.dp)
-                    ) {
-                        MiniPlayer(
-                            onPlayerClick = { isPlayerExpanded = true }
-                        )
-                    }
-                }
-            }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val height = constraints.maxHeight.toFloat()
+        val sheet = remember { AnchoredDraggableState(false) }
+        SideEffect {
+            sheet.updateAnchors(DraggableAnchors { false at height; true at 0f }, sheet.targetValue)
         }
+        val showSheet by remember(height) { derivedStateOf { sheet.offset < height } }
+        val open: () -> Unit = {
+            focus.clearFocus()
+            scope.launch { sheet.animateTo(true, spring(.87f, 325f)) }
+        }
+        val bottom = WindowInsets.navigationBars.union(WindowInsets(bottom = 15.dp))
+        val wide = maxWidth >= 700.dp
+        val clearance = bottom.asPaddingValues().calculateBottomPadding() +
+            if (song != null && !wide) 150.dp else 84.dp
 
-        // Full Player Screen (Slides up from the bottom, covering the whole screen including the navbar)
-        androidx.compose.animation.AnimatedVisibility(
-            visible = isPlayerExpanded,
-            enter = fadeIn(animationSpec = tween(durationMillis = 200)) + 
-                    slideInVertically(
-                        initialOffsetY = { it },
-                        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing)
-                    ),
-            exit = fadeOut(animationSpec = tween(durationMillis = 250)) + 
-                   slideOutVertically(
-                       targetOffsetY = { it },
-                       animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing)
-                   )
+        NavHost(
+            navController = nav, startDestination = Tab.Home.name,
+            modifier = Modifier.fillMaxSize().hazeSource(haze)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+                .graphicsLayer {
+                    val reveal = if (sheet.offset.isNaN()) 0f else (1f - sheet.offset / height).coerceIn(0f, 1f)
+                    scaleX = 1f - reveal * .055f
+                    scaleY = scaleX
+                    alpha = 1f - reveal * .4f
+                },
+            enterTransition = { fadeIn(tween(210)) + scaleIn(tween(240), initialScale = .98f) },
+            exitTransition = { fadeOut(tween(120)) }
         ) {
-            PlayerScreen(
-                onCollapse = { isPlayerExpanded = false }
-            )
+            composable(Tab.Home.name) { HomeScreen(open, clearance, playerViewModel, reselect) }
+            composable(Tab.Search.name) { SearchScreen(open, clearance, playerViewModel, reselect) }
+            composable(Tab.Library.name) { LibraryScreen(open, clearance, playerViewModel, reselect) }
         }
-
-        // New Version Update Dialog (shown on app launch when an update is available)
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(clearance + 12.dp)
+            .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(.94f)))))
+        val dock = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(bottom)
+            .padding(start = 19.dp, end = 19.dp, bottom = 6.dp)
+        val tabs = @Composable {
+            FloatingTabs(selected, haze) { tab ->
+                if (selected == tab) {
+                    reselect.tryEmit(Unit)
+                } else {
+                    focus.clearFocus()
+                    nav.navigate(tab.name) {
+                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+            }
+        }
+        val mini = @Composable {
+            AnimatedVisibility(song != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                MiniPlayer(playerViewModel, open, Modifier.frosted(haze).anchoredDraggable(sheet, Orientation.Vertical))
+            }
+        }
+        if (wide) {
+            Row(dock.widthIn(max = 910.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
+                Box(Modifier.widthIn(max = 375.dp).weight(1f, fill = false)) { tabs() }
+                if (song != null) Box(Modifier.weight(1f)) { mini() }
+            }
+        } else {
+            Column(dock.widthIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                mini()
+                tabs()
+            }
+        }
+        if (showSheet) {
+            val dismiss: () -> Unit = { scope.launch { sheet.animateTo(false, spring(.9f, 380f)) } }
+            if (song == null) {
+                LaunchedEffect(Unit) { sheet.snapTo(false) }
+            } else {
+                PlayerScreen(playerViewModel, dismiss,
+                    Modifier.fillMaxSize().graphicsLayer {
+                        translationY = sheet.requireOffset().coerceAtLeast(0f)
+                        val corner = 28.dp.toPx() * (translationY / 130.dp.toPx()).coerceIn(0f, 1f)
+                        shape = RoundedCornerShape(corner)
+                        clip = true
+                    }.anchoredDraggable(sheet, Orientation.Vertical)
+                )
+            }
+        }
         val availableUpdate by updateViewModel.availableUpdate.collectAsState()
         availableUpdate?.let { release ->
             val context = LocalContext.current
@@ -283,148 +174,66 @@ fun AuvraNavGraph(
 }
 
 @Composable
-fun CustomBottomNavigation(
-    navController: NavController,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        CustomBottomNavigationContent(navController = navController)
-    }
+private fun Modifier.frosted(haze: HazeState): Modifier {
+    val colors = MaterialTheme.colorScheme
+    return clip(CircleShape)
+        .hazeEffect(haze, HazeStyle(
+            backgroundColor = colors.background,
+            tint = HazeTint(colors.surface.copy(.72f)),
+            blurRadius = 28.dp,
+            fallbackTint = HazeTint(colors.surface.copy(.95f))
+        ))
+        .border(.8.dp, colors.onSurface.copy(.16f), CircleShape)
 }
 
 @Composable
-fun CustomBottomNavigationContent(
-    navController: NavController,
-    modifier: Modifier = Modifier
-) {
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentDestination = navBackStackEntry?.destination
-    val currentRoute = currentDestination?.route
+private fun FloatingTabs(selected: Tab, haze: HazeState, select: (Tab) -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    val latestSelect by rememberUpdatedState(select)
+    val motion = spring<Float>(.72f, 320f)
+    var drag by remember(selected) { mutableFloatStateOf(0f) }
+    val target = (selected.ordinal + drag).coerceIn(0f, Tab.entries.lastIndex.toFloat())
+    val position by animateFloatAsState(target, motion, label = "Tab position")
+    BoxWithConstraints(Modifier.fillMaxWidth().frosted(haze).padding(4.dp)) {
+        val step = (maxWidth + 6.dp) / Tab.entries.size
+        Box(Modifier.width(step - 6.dp).height(54.dp).graphicsLayer {
+            translationX = step.toPx() * position
+            val stretch = abs(position - target).coerceAtMost(1f) * .16f
+            scaleX = 1f + stretch
+            scaleY = 1f - stretch * .5f
+        }.background(MaterialTheme.colorScheme.primary.copy(.14f), CircleShape))
 
-    Row(
-        modifier = modifier
-            .height(64.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
-            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)), CircleShape)
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        items.forEach { screen ->
-            val isSelected = currentRoute == screen.route
-            NavBarItem(
-                screen = screen,
-                isSelected = isSelected,
-                onClick = {
-                    if (currentRoute != screen.route) {
-                        navController.navigate(screen.route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
+        Row(Modifier.fillMaxWidth().pointerInput(selected, step) {
+            detectHorizontalDragGestures(
+                onDragCancel = { drag = 0f },
+                onDragEnd = {
+                    val index = (selected.ordinal + drag).roundToInt().coerceIn(Tab.entries.indices)
+                    latestSelect(Tab.entries[index])
+                    drag = 0f
                 }
-            )
-        }
-    }
-}
-
-@Composable
-private fun NavBarItem(
-    screen: Screen,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    val haptics = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-
-    // Bouncy press effect (shrinks to 0.88f and bounces back)
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.88f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "NavBarItemScale"
-    )
-
-    val containerColor = if (isSelected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        Color.Transparent
-    }
-
-    val contentColor = if (isSelected) {
-        MaterialTheme.colorScheme.onPrimary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Row(
-        modifier = Modifier
-            .height(48.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+            ) { change, delta ->
+                change.consume()
+                drag += delta / step.toPx()
             }
-            .clip(CircleShape)
-            .background(containerColor)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null // Disables default ripple so our custom press animation stands out cleanly
-            ) {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                onClick()
-            }
-            .animateContentSize(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium
-                )
-            )
-            .then(
-                if (isSelected) {
-                    Modifier.padding(horizontal = 16.dp)
-                } else {
-                    Modifier.width(48.dp)
+        }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tab.entries.forEach { tab ->
+                val active = tab == selected
+                val tint by animateColorAsState(
+                    if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tween(170), label = "Tab tint")
+                val scale by animateFloatAsState(if (active) 1f else .9f, motion, label = "Tab glyph")
+                Column(
+                    Modifier.weight(1f).height(54.dp).clip(CircleShape)
+                        .selectable(active, role = Role.Tab, onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            select(tab)
+                        }),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(tab.icon, null, Modifier.size(28.dp).graphicsLayer { scaleX = scale; scaleY = scale }, tint)
+                    Text(tab.name, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, maxLines = 1, color = tint)
                 }
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = screen.icon,
-            contentDescription = screen.title,
-            tint = contentColor,
-            modifier = Modifier.size(24.dp)
-        )
-        
-        AnimatedVisibility(
-            visible = isSelected,
-            enter = fadeIn(animationSpec = tween(150, delayMillis = 80)) + 
-                    slideInHorizontally(animationSpec = spring(stiffness = Spring.StiffnessMedium)) { -it / 2 },
-            exit = fadeOut(animationSpec = tween(100))
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = screen.title,
-                    color = contentColor,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1
-                )
             }
         }
     }

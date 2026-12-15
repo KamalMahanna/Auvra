@@ -3,7 +3,6 @@ package com.auvra.app.ui.screens.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.auvra.app.data.model.DownloadedSong
-import com.auvra.app.data.model.Song
 import com.auvra.app.data.repository.DownloadRepository
 import com.auvra.app.download.SongDownloader
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -43,31 +42,6 @@ class LibraryViewModel @Inject constructor(
     fun deleteSong(song: DownloadedSong) {
         viewModelScope.launch {
             downloadRepository.deleteSong(song)
-        }
-    }
-    
-    fun getAsSongList(): List<Song> {
-        return downloadedSongs.value.map { ds ->
-            val artistList = ds.artist.split(",")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .map { com.auvra.app.data.model.ArtistMap(name = it) }
-
-            Song(
-                id = ds.id,
-                name = ds.name,
-                url = ds.filePath, // Use file path as URL for local playback
-                duration = ds.duration,
-                artists = com.auvra.app.data.model.SongArtists(
-                    primary = artistList
-                ),
-                image = if (!ds.imageUrl.isNullOrEmpty()) {
-                    listOf(com.auvra.app.data.model.DownloadLink(quality = "500x500", url = ds.imageUrl))
-                } else {
-                    emptyList()
-                },
-                downloadUrl = emptyList() // It's already local
-            )
         }
     }
 }

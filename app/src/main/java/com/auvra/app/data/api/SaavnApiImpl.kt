@@ -3,7 +3,7 @@
 package com.auvra.app.data.api
 
 import android.annotation.SuppressLint
-import android.util.Base64
+import okio.ByteString.Companion.decodeBase64
 import com.auvra.app.data.model.*
 import com.auvra.app.utils.SongDeduplicator
 import com.squareup.moshi.Moshi
@@ -123,13 +123,13 @@ class SaavnApiImpl @Inject constructor(
 
     // JioSaavn encrypts media stream URLs using DES/ECB/PKCS5Padding with a known static key.
     @SuppressLint("GetInstance")
-    private fun createDownloadLinks(encryptedUrl: String?): List<DownloadLink> {
+    private fun createDownloadLinks(encryptedUrl: String?, supports320: Boolean): List<DownloadLink> {
         if (encryptedUrl.isNullOrEmpty()) return emptyList()
         return try {
             val cipher = Cipher.getInstance("DES/ECB/PKCS5Padding")
             val keySpec = SecretKeySpec("38346591".toByteArray(), "DES")
             cipher.init(Cipher.DECRYPT_MODE, keySpec)
-            val decryptedBytes = cipher.doFinal(Base64.decode(encryptedUrl, Base64.DEFAULT))
+            val decryptedBytes = cipher.doFinal(encryptedUrl.decodeBase64()?.toByteArray() ?: return emptyList())
             val decryptedLink = String(decryptedBytes, Charsets.UTF_8).trim()
             
             val qualities = listOf(
@@ -139,10 +139,10 @@ class SaavnApiImpl @Inject constructor(
                 Pair("_160", "160kbps"),
                 Pair("_320", "320kbps")
             )
-            qualities.map { (id, bitrate) ->
+            qualities.filter { supports320 || it.first != "_320" }.map { (id, bitrate) ->
                 DownloadLink(
                     quality = bitrate,
-                    url = decryptedLink.replace("_96", id)
+                    url = decryptedLink.replaceFirst("http://", "https://").replace("_96", id)
                 )
             }
         } catch (e: Exception) {
@@ -212,7 +212,7 @@ class SaavnApiImpl @Inject constructor(
             album = album,
             artists = artists,
             image = createImageLinks(image),
-            downloadUrl = createDownloadLinks(encryptedMediaUrl)
+            downloadUrl = createDownloadLinks(encryptedMediaUrl, moreInfo?.get("320kbps").toString() != "false")
         )
     }
 
@@ -535,7 +535,7 @@ class SaavnApiImpl @Inject constructor(
                 if (key != "stationid") {
                     val elementMap = value as? Map<String, Any?>
                     val songMap = elementMap?.get("song") as? Map<String, Any?>
-                    parseSong(songMap)?.let { suggestions.add(it) }
+                    parseSong(songMap)?.takeIf { it.highQualityDownloadUrl != null }?.let { suggestions.add(it) }
                 }
             }
             ApiResponse(true, suggestions.take(limit))

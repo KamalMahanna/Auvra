@@ -110,17 +110,12 @@ class SearchViewModel @Inject constructor(
         }
 
         searchJob = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, isOfflineMode = false)
             delay(400) // debounce
             if (!networkMonitor.isOnlineNow()) {
                 performOfflineSearch(query)
                 return@launch
             }
-            _uiState.value = _uiState.value.copy(
-                isLoading = true,
-                error = null,
-                isOfflineMode = false
-            )
-
             val songsDeferred = async { musicRepository.searchSongs(query) }
             val albumsDeferred = async { musicRepository.searchAlbums(query) }
             val artistsDeferred = async { musicRepository.searchArtists(query) }

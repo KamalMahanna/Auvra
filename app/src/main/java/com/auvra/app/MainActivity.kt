@@ -71,10 +71,9 @@ class MainActivity : ComponentActivity() {
         if (queueManager.currentSong != null) {
             Log.d(TAG, "Restored session found — starting MusicService eagerly")
             try {
-                ContextCompat.startForegroundService(
-                    this,
-                    Intent(this, MusicService::class.java)
-                )
+                // A restored session can be paused. Recreating this activity must not
+                // impose a new foreground deadline on an already running, paused service.
+                startService(Intent(this, MusicService::class.java))
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start MusicService on restore: ${e.message}", e)
             }

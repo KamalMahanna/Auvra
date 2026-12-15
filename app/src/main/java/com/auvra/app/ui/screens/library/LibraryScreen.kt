@@ -1,215 +1,83 @@
 package com.auvra.app.ui.screens.library
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import com.auvra.app.ui.screens.player.PlayerViewModel
+import kotlinx.coroutines.flow.Flow
+import com.auvra.app.data.model.toSong
+import com.auvra.app.ui.components.SearchField
 import com.auvra.app.ui.components.SongListItem
+import com.auvra.app.ui.screens.player.PlayerViewModel
 
 @Composable
 fun LibraryScreen(
-    isPlayerExpanded: Boolean = false,
     onPlaySong: () -> Unit,
     bottomPadding: Dp,
-    viewModel: LibraryViewModel = hiltViewModel(),
-    playerViewModel: PlayerViewModel = hiltViewModel()
+    player: PlayerViewModel,
+    reselect: Flow<Unit>,
+    viewModel: LibraryViewModel = hiltViewModel()
 ) {
-    val songs by viewModel.downloadedSongs.collectAsState()
-    val isUpdating by viewModel.isUpdating.collectAsState()
-    val configuration = LocalConfiguration.current
-    val isTablet = configuration.screenWidthDp >= 600
-    val currentPlayingSongId by playerViewModel.currentSongId.collectAsState(initial = null)
-
-    var searchQuery by remember { mutableStateOf("") }
-    var isSearching by remember { mutableStateOf(false) }
-
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-
-    LaunchedEffect(isPlayerExpanded) {
-        if (isPlayerExpanded) {
-            focusManager.clearFocus()
-            keyboardController?.hide()
-        }
+    val downloads by viewModel.downloadedSongs.collectAsState()
+    val updating by viewModel.isUpdating.collectAsState()
+    val songs = remember(downloads) { downloads.map { it.toSong() } }
+    var query by rememberSaveable { mutableStateOf("") }
+    val indices = remember(query, songs) {
+        songs.indices.filter { songs[it].name.contains(query, true) || songs[it].primaryArtistNames.contains(query, true) }
     }
-
-    val songList = remember(songs) { viewModel.getAsSongList() }
-    val filteredSongList = remember(songList, searchQuery) {
-        if (searchQuery.isBlank()) {
-            songList
-        } else {
-            songList.filter { song ->
-                song.name.contains(searchQuery, ignoreCase = true) ||
-                song.artists.primary.any { artist -> artist.name.contains(searchQuery, ignoreCase = true) }
-            }
-        }
-    }
-    
-    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    
-    LaunchedEffect(gridState.isScrollInProgress) {
-        if (gridState.isScrollInProgress) {
-            focusManager.clearFocus()
-            keyboardController?.hide()
-        }
-    }
+    val grid = rememberLazyGridState()
+    LaunchedEffect(grid) { reselect.collect { grid.animateScrollToItem(0) } }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(grid.isScrollInProgress) { if (grid.isScrollInProgress) focus.clearFocus() }
 
     LazyVerticalGrid(
-        columns = GridCells.Fixed(if (isTablet) 2 else 1),
-        state = gridState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = bottomPadding)
+        columns = GridCells.Adaptive(340.dp), state = grid,
+        modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            val focusRequester = remember { FocusRequester() }
-            if (isSearching) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                        .focusRequester(focusRequester),
-                    placeholder = { Text("Search downloads...") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Search"
-                        )
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = {
-                            searchQuery = ""
-                            isSearching = false
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close search"
-                            )
-                        }
-                    },
-                    singleLine = true,
-                    shape = CircleShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                        unfocusedBorderColor = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.15f)
-                    )
-                )
-                LaunchedEffect(Unit) {
-                    focusRequester.requestFocus()
-                    keyboardController?.show()
+            Column {
+                Text("Library", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.displayLarge)
+                SearchField(query, "Search downloads", { query = it })
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Downloads", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Text(indices.size.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, top = 16.dp, end = 8.dp, bottom = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Downloads",
-                        style = MaterialTheme.typography.headlineMedium
-                    )
-                    IconButton(onClick = { isSearching = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Search downloads",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                if (updating) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        }
+        if (indices.isEmpty() && !updating) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.fillMaxWidth().padding(top = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Rounded.Download, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(12.dp))
+                    Text(if (query.isEmpty()) "No downloads yet" else "No matching downloads",
+                        style = MaterialTheme.typography.titleLarge)
+                    if (query.isEmpty()) Text("Songs you save for offline listening appear here.",
+                        Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
-
-        if (isUpdating) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .clip(CircleShape),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    strokeCap = StrokeCap.Round
-                )
-            }
-        }
-        
-        if (filteredSongList.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (searchQuery.isBlank()) "No downloaded songs yet." else "No matching downloads found",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        items(indices, key = { songs[it].id }) { index ->
+            SongListItem(songs[index], player, onClick = {
+                player.playSongFromList(songs, index)
+                onPlaySong()
+            }, modifier = Modifier.animateItem()) {
+                IconButton({ viewModel.deleteSong(downloads[index]) }) {
+                    Icon(Icons.Rounded.DeleteOutline, "Delete download", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }
-        } else {
-            itemsIndexed(
-                items = filteredSongList,
-                key = { _, song -> song.id }
-            ) { index, song ->
-                val isPlaying = currentPlayingSongId == song.id
-                SongListItem(
-                    song = song,
-                    onClick = {
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                        val originalIndex = songList.indexOfFirst { it.id == song.id }
-                        playerViewModel.playSongFromList(songList, if (originalIndex != -1) originalIndex else index)
-                        onPlaySong()
-                    },
-                    onDownloadClick = {},
-                    isDownloaded = true,
-                    isDownloading = false,
-                    isPlaying = isPlaying,
-                    trailingContent = {
-                        IconButton(onClick = {
-                            songs.find { it.id == song.id }?.let { viewModel.deleteSong(it) }
-                        }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Delete",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    },
-                    modifier = Modifier.animateItem()
-                )
             }
         }
     }
 }
-

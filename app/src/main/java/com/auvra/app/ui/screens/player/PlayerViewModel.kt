@@ -3,6 +3,7 @@ package com.auvra.app.ui.screens.player
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.auvra.app.data.model.Song
+import com.auvra.app.data.repository.LyricsRepository
 import com.auvra.app.data.repository.DownloadRepository
 import com.auvra.app.download.SongDownloader
 import com.auvra.app.player.MusicPlayerManager
@@ -15,6 +16,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.channelFlow
 import javax.inject.Inject
 
 @HiltViewModel
@@ -23,11 +27,28 @@ class PlayerViewModel @Inject constructor(
     private val songDownloader: SongDownloader,
     private val downloadRepository: DownloadRepository,
     private val queueManager: QueueManager,
+    private val lyricsRepository: LyricsRepository,
     private val networkMonitor: NetworkMonitor
 ) : ViewModel() {
 
     val isOnline = networkMonitor.isOnline
     val playbackState = musicPlayerManager.playbackState
+    // Only the visible player needs sub-second updates. Keep widget refreshes and
+    // saved-position writes on the audio service's slower clock.
+    val playhead = channelFlow {
+        playbackState.collectLatest { state ->
+            if (state.isPlaying && !state.isBuffering) {
+                val player = musicPlayerManager.getPlayer()
+                while (true) {
+                    send(player.currentPosition.coerceAtLeast(0))
+                    delay(80)
+                }
+            } else {
+                send(state.currentPosition)
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), playbackState.value.currentPosition)
+
     val downloadStates = songDownloader.downloadStates
     val queue = queueManager.queue
     val queueIndex = queueManager.currentIndex
@@ -70,6 +91,8 @@ class PlayerViewModel @Inject constructor(
             initialValue = false
         )
 
+    suspend fun loadLyrics(song: Song) = lyricsRepository.load(song)
+
     fun playSongFromList(songs: List<Song>, index: Int) {
         musicPlayerManager.playSongFromQueue(songs, index)
     }
@@ -77,7 +100,6 @@ class PlayerViewModel @Inject constructor(
     fun playSongWithRecommendations(song: Song) {
         musicPlayerManager.playSongWithRecommendations(song)
     }
-
 
     fun playNext() {
         viewModelScope.launch {
@@ -104,7 +126,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun isSongDownloaded(song: Song): Boolean {
-        return downloadRepository.isSongDownloaded(song) || (songDownloader.downloadStates.value[song.id]?.isComplete == true)
+        return downloadRepository.isSongDownloaded(song)
     }
 
     fun playQueueIndex(index: Int) {

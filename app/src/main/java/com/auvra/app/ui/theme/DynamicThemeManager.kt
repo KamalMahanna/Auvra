@@ -6,8 +6,12 @@ import android.util.Log
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.ensureActive
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.scale
 import androidx.palette.graphics.Palette
 import coil3.imageLoader
 import coil3.request.ImageRequest
@@ -32,14 +36,8 @@ import javax.inject.Singleton
 
 @Immutable
 data class DynamicColorPalette(
-    val primary: Color = GlassPrimary,
-    val onPrimary: Color = Color.White,
     val primaryContainer: Color = GlassPrimaryContainer,
-    val onPrimaryContainer: Color = Color(0xFFE0E7FF),
-    val secondary: Color = GlassSecondary,
-    val onSecondary: Color = Color.White,
-    val tertiary: Color = GlassTertiary,
-    val onTertiary: Color = Color.White
+    val mesh: ImageBitmap? = null
 )
 
 val DefaultDynamicPalette = DynamicColorPalette()
@@ -76,14 +74,14 @@ class DynamicThemeManager @Inject constructor(
             return
         }
 
-        val cacheKey = song.id.ifEmpty { song.name + song.primaryArtistNames }
+        extractionJob?.cancel()
+        val cacheKey = song.mediumQualityImageUrl ?: song.id
         val cached = paletteCache.get(cacheKey)
         if (cached != null) {
             _dynamicPalette.value = cached
             return
         }
 
-        extractionJob?.cancel()
         extractionJob = scope.launch(Dispatchers.IO) {
             val imageUrl = song.mediumQualityImageUrl
                 ?: song.highQualityImageUrl
@@ -101,6 +99,7 @@ class DynamicThemeManager @Inject constructor(
                     if (result is SuccessResult) {
                         val bitmap = result.image.toBitmap()
                         val extracted = ArtworkColorExtractor.extractDynamicPalette(bitmap)
+                        ensureActive()
                         paletteCache.put(cacheKey, extracted)
                         _dynamicPalette.value = extracted
                         return@launch
@@ -111,6 +110,7 @@ class DynamicThemeManager @Inject constructor(
             }
 
             // Fallback if extraction failed or image url was blank
+            ensureActive()
             _dynamicPalette.value = DefaultDynamicPalette
         }
     }
@@ -157,71 +157,34 @@ object ArtworkColorExtractor {
         return ColorUtils.HSLToColor(hsl)
     }
 
-    fun extractDynamicPalette(bitmap: Bitmap): DynamicColorPalette {
-        return try {
-            val palette = Palette.from(bitmap)
-                .maximumColorCount(24)
-                .clearFilters()
-                .generate()
-
-            // Select most expressive accent swatch
-            val primaryInt = palette.vibrantSwatch?.rgb
-                ?: palette.lightVibrantSwatch?.rgb
-                ?: palette.dominantSwatch?.rgb
-                ?: palette.mutedSwatch?.rgb
-                ?: DEFAULT_ACCENT_COLOR
-
-            val adjustedPrimary = tuneColorForDarkTheme(primaryInt)
-            val primaryCompose = Color(adjustedPrimary)
-
-            // High contrast text/icon for primary surfaces
-            val luminance = ColorUtils.calculateLuminance(adjustedPrimary)
-            val onPrimary = if (luminance > 0.65) Color(0xFF0F172A) else Color.White
-
-            // Container: tinted darker variation with subtle saturation
-            val hsl = FloatArray(3)
-            ColorUtils.colorToHSL(adjustedPrimary, hsl)
-            val containerHsl = floatArrayOf(
-                hsl[0],
-                (hsl[1] * 0.85f).coerceIn(0.40f, 1f),
-                0.22f
-            )
-            val primaryContainerCompose = Color(ColorUtils.HSLToColor(containerHsl))
-            val onPrimaryContainer = Color(0xFFF1F5F9)
-
-            // Secondary: complimentary or light vibrant swatch
-            val secondaryInt = palette.lightVibrantSwatch?.rgb
-                ?: palette.mutedSwatch?.rgb
-                ?: run {
-                    val secHsl = floatArrayOf((hsl[0] + 35f) % 360f, hsl[1], hsl[2])
-                    ColorUtils.HSLToColor(secHsl)
-                }
-            val adjustedSecondary = tuneColorForDarkTheme(secondaryInt)
-            val secondaryCompose = Color(adjustedSecondary)
-
-            // Tertiary: light muted swatch or hue shifted
-            val tertiaryInt = palette.lightMutedSwatch?.rgb
-                ?: palette.darkVibrantSwatch?.rgb
-                ?: run {
-                    val tertHsl = floatArrayOf((hsl[0] + 70f) % 360f, hsl[1], hsl[2])
-                    ColorUtils.HSLToColor(tertHsl)
-                }
-            val adjustedTertiary = tuneColorForDarkTheme(tertiaryInt)
-            val tertiaryCompose = Color(adjustedTertiary)
-
-            DynamicColorPalette(
-                primary = primaryCompose,
-                onPrimary = onPrimary,
-                primaryContainer = primaryContainerCompose,
-                onPrimaryContainer = onPrimaryContainer,
-                secondary = secondaryCompose,
-                onSecondary = Color.White,
-                tertiary = tertiaryCompose,
-                onTertiary = Color.White
-            )
-        } catch (e: Exception) {
-            DefaultDynamicPalette
+    // Average small areas of the cover once, then let the GPU interpolate between them.
+    private fun artworkMesh(bitmap: Bitmap): ImageBitmap {
+        val thumbnail = bitmap.scale(48, 48)
+        val pixels = IntArray(48 * 48)
+        thumbnail.getPixels(pixels, 0, 48, 0, 0, 48, 48)
+        val cells = IntArray(36) { cell ->
+            val x = (cell % 6) * 8
+            val y = (5 - cell / 6) * 8
+            var red = 0
+            var green = 0
+            var blue = 0
+            for (row in y until y + 8) for (column in x until x + 8) {
+                val pixel = pixels[row * 48 + column]
+                red += pixel shr 16 and 255
+                green += pixel shr 8 and 255
+                blue += pixel and 255
+            }
+            android.graphics.Color.rgb(red / 64, green / 64, blue / 64)
         }
+        return Bitmap.createBitmap(cells, 6, 6, Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+
+    fun extractDynamicPalette(bitmap: Bitmap): DynamicColorPalette {
+        val accent = extractAccentColor(bitmap)
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(accent, hsl)
+        hsl[1] = (hsl[1] * .85f).coerceIn(.4f, 1f)
+        hsl[2] = .22f
+        return DynamicColorPalette(Color(ColorUtils.HSLToColor(hsl)), artworkMesh(bitmap))
     }
 }
-

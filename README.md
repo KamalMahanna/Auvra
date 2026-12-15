@@ -4,7 +4,7 @@
   <img src="logo.png" alt="Auvra Logo" width="180" style="border-radius: 20%;"/>
 </p>
 
-**Auvra** is a high-fidelity, feature-rich music streaming and downloading application for Android. Built with a modern Android tech stack, the app integrates with an online music API to deliver seamless streaming, background audio playback with lock-screen control, high-speed offline downloads, and an adaptive Material 3 Jetpack Compose interface.
+**Auvra** is an Android music player built with Jetpack Compose and Media3. It uses JioSaavn for discovery, recommendations, streaming, and downloads.
 
 ---
 
@@ -19,13 +19,13 @@ You can download the latest pre-compiled stable APK directly from the **GitHub R
 
 ## 🚀 Key Features
 
-* **🎵 High-Quality Online Streaming:** Discover and stream millions of tracks, albums, playlists, and artists in high resolution via integrated [API client](app/src/main/java/com/auvra/app/data/api/SaavnApi.kt).
+* **🎵 JioSaavn** supplies the [catalog and radio recommendations](app/src/main/java/com/auvra/app/data/api/SaavnApiImpl.kt). Streams and downloads use the same highest available audio quality.
 * **📻 System-Integrated Playback:** A foreground audio service built on **AndroidX Media3 (ExoPlayer & MediaSession)**, supporting lock screen media controls, background playback, system notification integration, and audio focus handling. Implemented in [MusicService](app/src/main/java/com/auvra/app/player/MusicService.kt) and [MusicPlayerManager](app/src/main/java/com/auvra/app/player/MusicPlayerManager.kt).
 * **📥 Offline Downloads:** High-speed song downloader ([SongDownloader](app/src/main/java/com/auvra/app/download/SongDownloader.kt)) that saves files directly to the public `Music/Auvra` directory, allowing other players to index downloaded music and supporting local playback via [DownloadRepository](app/src/main/java/com/auvra/app/data/repository/DownloadRepository.kt).
-* **🔀 Smart Queue & Playback Management:** Queue persistence, shuffle, repeat-one, repeat-all, and smooth seek features, managed efficiently via [QueueManager](app/src/main/java/com/auvra/app/player/QueueManager.kt).
+* **🔀 Queue** lets you shuffle, jump to a song, or swipe right to remove a track. Starting a song from Search builds a JioSaavn radio queue. Library playback uses local files.
 * **⚡ Smart Offline Cache:** Reduces network consumption for streaming by utilizing custom network caching policies on OkHttp, along with a dedicated [StreamingCacheManager](app/src/main/java/com/auvra/app/player/StreamingCacheManager.kt).
-* **🎨 Responsive Jetpack Compose UI:** Premium design with glassmorphism, dynamic animations, modern color schemes, and seamless layout transitions.
-* **📱 Adaptive Layouts:** Adapts to multiple screen form factors: uses a bottom navigation bar on phones and an elegant navigation rail on tablets or foldables ([NavGraph.kt](app/src/main/java/com/auvra/app/ui/navigation/NavGraph.kt)).
+* **🎨 Player** uses artwork colors and BitChord-inspired controls. Swipe up on the mini-player to expand it, down to collapse, or sideways on the artwork to change tracks. On wide screens the cover and controls sit side by side.
+* **🎤 Lyrics** appear above the progress bar. Tap the line to open the lyrics and tap a timed line to seek. Opening the player can send the song title to [LRCLIB](https://lrclib.net/) for timed lyrics, including for downloaded songs. Auvra checks the artist and duration locally and can fall back to plain lyrics from JioSaavn. Availability varies by song.
 
 ---
 

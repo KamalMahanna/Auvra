@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import androidx.core.content.edit
 import com.auvra.app.data.model.Song
-import com.auvra.app.data.repository.DownloadRepository
 import com.auvra.app.data.repository.MusicRepository
 import com.auvra.app.utils.SongDeduplicator
 import com.squareup.moshi.Moshi
@@ -22,7 +21,6 @@ import javax.inject.Singleton
 @Singleton
 class QueueManager @Inject constructor(
     private val musicRepository: MusicRepository,
-    private val downloadRepository: DownloadRepository,
     private val moshi: Moshi,
     @ApplicationContext private val context: Context
 ) {
@@ -43,7 +41,8 @@ class QueueManager @Inject constructor(
 
     private val playedSongIds = mutableSetOf<String>()
     private val playedKeys = mutableSetOf<Pair<String, String>>()
-    private var isLoadingSuggestions = false
+    private var queueGeneration = 0L
+    private var loadingGeneration: Long? = null
 
     // Downloaded Music Paging & Sliding Window state
     private var fullDownloadedSourceList: List<Song> = emptyList()
@@ -126,50 +125,12 @@ class QueueManager @Inject constructor(
     }
 
     fun setQueue(songs: List<Song>, startIndex: Int = 0) {
-        val isDownloaded = songs.isNotEmpty() && songs.any {
-            it.url.startsWith("/") || it.url.startsWith("file:") || downloadRepository.isSongDownloaded(it)
-        }
-        if (isDownloaded) {
+        // A cached track within a Saavn playlist must not turn the playlist into a local queue.
+        if (songs.any { it.url.startsWith("/") || it.url.startsWith("file:") }) {
             setDownloadedQueue(songs, startIndex)
-            return
-        }
-
-        isDownloadedQueueMode = false
-        fullDownloadedSourceList = emptyList()
-
-        Log.d(TAG, "setQueue: input size=${songs.size}, startIndex=$startIndex")
-        val originalTargetSong = if (startIndex in songs.indices) songs[startIndex] else null
-
-        val uniqueSongs = SongDeduplicator.deduplicate(songs)
-        Log.d(TAG, "setQueue: after deduplication, queue size=${uniqueSongs.size}")
-
-        originalQueue = uniqueSongs
-
-        val finalQueue = if (_isShuffleEnabled.value && originalTargetSong != null) {
-            val rest = uniqueSongs.toMutableList()
-            rest.remove(originalTargetSong)
-            rest.shuffle()
-            listOf(originalTargetSong) + rest
         } else {
-            uniqueSongs
+            setStreamingQueue(songs, startIndex)
         }
-
-        _queue.value = finalQueue
-        playedSongIds.clear()
-        playedKeys.clear()
-        finalQueue.forEach {
-            playedSongIds.add(it.id)
-            playedKeys.add(it.name.lowercase().trim() to it.primaryArtistNames.lowercase().trim())
-        }
-
-        val newIndex = if (originalTargetSong != null) {
-            finalQueue.indexOfFirst { it.id == originalTargetSong.id }
-        } else {
-            -1
-        }
-        _currentIndex.value = if (newIndex != -1) newIndex else startIndex.coerceIn(-1, finalQueue.size - 1)
-        Log.d(TAG, "setQueue: new index=${_currentIndex.value}, song='${currentSong?.name}'")
-        saveState()
     }
 
     /**
@@ -179,6 +140,7 @@ class QueueManager @Inject constructor(
      * of switching into downloaded-queue mode.
      */
     fun setStreamingQueue(songs: List<Song>, startIndex: Int = 0) {
+        queueGeneration++
         isDownloadedQueueMode = false
         fullDownloadedSourceList = emptyList()
 
@@ -218,6 +180,7 @@ class QueueManager @Inject constructor(
     }
 
     fun setDownloadedQueue(songs: List<Song>, startIndex: Int = 0) {
+        queueGeneration++
         Log.d(TAG, "setDownloadedQueue: total downloaded songs=${songs.size}, startIndex=$startIndex, shuffle=${_isShuffleEnabled.value}")
         if (songs.isEmpty()) return
 
@@ -362,7 +325,8 @@ class QueueManager @Inject constructor(
     }
 
     suspend fun loadMoreSuggestions() {
-        if (isLoadingSuggestions) {
+        val generation = queueGeneration
+        if (loadingGeneration == generation) {
             Log.d(TAG, "loadMoreSuggestions: already loading, ignore")
             return
         }
@@ -374,13 +338,13 @@ class QueueManager @Inject constructor(
 
         if (isDownloadedQueueMode) {
             Log.d(TAG, "loadMoreSuggestions: appending next batch of downloaded songs")
-            isLoadingSuggestions = true
+            loadingGeneration = generation
             try {
                 loadMoreDownloadedSongs()
             } catch (e: Exception) {
                 Log.e(TAG, "loadMoreSuggestions: error in loadMoreDownloadedSongs: ${e.message}", e)
             } finally {
-                isLoadingSuggestions = false
+                if (loadingGeneration == generation) loadingGeneration = null
             }
             return
         }
@@ -390,20 +354,21 @@ class QueueManager @Inject constructor(
             return
         }
         Log.d(TAG, "loadMoreSuggestions: triggering suggestions request for songId='${current.id}'")
-        isLoadingSuggestions = true
+        loadingGeneration = generation
 
         try {
             val result = musicRepository.getSongSuggestions(current.id, 20)
             result.onSuccess { suggestions ->
                 Log.d(TAG, "loadMoreSuggestions: successfully retrieved ${suggestions.size} suggestions")
-                addToQueue(suggestions)
+                // A new selection may have replaced the entire queue during the request.
+                if (generation == queueGeneration) addToQueue(suggestions)
             }.onFailure { exception ->
                 Log.e(TAG, "loadMoreSuggestions: failed to fetch suggestions: ${exception.message}")
             }
         } catch (e: Exception) {
             Log.e(TAG, "loadMoreSuggestions: error fetching suggestions: ${e.message}")
         } finally {
-            isLoadingSuggestions = false
+            if (loadingGeneration == generation) loadingGeneration = null
         }
     }
 
@@ -520,6 +485,7 @@ class QueueManager @Inject constructor(
     }
 
     fun clear() {
+        queueGeneration++
         Log.d(TAG, "clear: clearing play queue")
         _queue.value = emptyList()
         originalQueue = emptyList()

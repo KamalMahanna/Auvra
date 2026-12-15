@@ -167,14 +167,15 @@ class MusicPlayerManager @Inject constructor(
                             val song = currentQueue[newIndex]
                             _playbackState.value = _playbackState.value.copy(
                                 currentSong = song,
+                                currentPosition = exo.currentPosition.coerceAtLeast(0),
                                 isBuffering = false,
                                 duration = exo.duration.coerceAtLeast(0)
                             )
 
-                            // Reset saved position for the new song
+                            // Preserve the resume position when restoring the current item.
                             try {
                                 getPlaybackPreferences(context).edit {
-                                    putLong("KEY_SEEK_POSITION", 0L)
+                                    putLong("KEY_SEEK_POSITION", exo.currentPosition.coerceAtLeast(0))
                                 }
                             } catch (e: Exception) {
                                 Log.e(TAG, "Failed to reset seek position", e)
@@ -405,13 +406,6 @@ class MusicPlayerManager @Inject constructor(
         Log.d(TAG, "playSongWithRecommendations: songId='${song.id}', name='${song.name}'")
         queueManager.setStreamingQueue(listOf(song), 0)
         syncQueueToPlayer(queueManager.queue.value, 0)
-        scope.launch {
-            try {
-                queueManager.loadMoreSuggestions()
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to load suggestions: ${e.message}", e)
-            }
-        }
     }
 
     private fun syncQueueToPlayer(songs: List<Song>, startIndex: Int, seekPosition: Long = 0L) {
