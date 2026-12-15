@@ -3,8 +3,8 @@ package com.auvra.app.ui.screens.library
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
+import com.auvra.app.ui.theme.DeleteOutline
+import com.auvra.app.ui.theme.Download
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable

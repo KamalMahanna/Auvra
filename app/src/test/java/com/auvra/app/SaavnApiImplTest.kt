@@ -2,7 +2,6 @@ package com.auvra.app
 
 import com.auvra.app.data.api.SaavnApiImpl
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertFalse
@@ -13,9 +12,7 @@ import java.util.concurrent.TimeUnit
 
 class SaavnApiImplTest {
 
-    private val moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
+    private val moshi = Moshi.Builder().build()
 
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
