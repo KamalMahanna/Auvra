@@ -18,6 +18,20 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private const val DOWNLOAD_WINDOW = 31
+
+/** Keep the current song in the active window, including when undoing a shuffle. */
+internal fun List<Song>.playbackOrder(current: Song?, shuffle: Boolean, windowSize: Int = Int.MAX_VALUE): List<Song> {
+    if (current == null) return if (shuffle) shuffled() else this
+    if (shuffle) return listOf(current) + filterNot { it.id == current.id }.shuffled()
+    val index = indexOfFirst { it.id == current.id }
+    return when {
+        index < 0 -> listOf(current) + this
+        index >= windowSize -> drop(index) + take(index)
+        else -> this
+    }
+}
+
 @Singleton
 class QueueManager @Inject constructor(
     private val musicRepository: MusicRepository,
@@ -188,24 +202,17 @@ class QueueManager @Inject constructor(
         val safeIndex = startIndex.coerceIn(0, songs.size - 1)
         val targetSong = songs[safeIndex]
 
-        val orderedSource = if (_isShuffleEnabled.value) {
-            val rest = songs.filter { it.id != targetSong.id }.shuffled()
-            listOf(targetSong) + rest
-        } else {
-            val subAfter = songs.subList(safeIndex, songs.size)
-            val subBefore = songs.subList(0, safeIndex)
-            subAfter + subBefore
-        }
+        originalQueue = songs.drop(safeIndex) + songs.take(safeIndex)
+        resetDownloadedWindow(targetSong)
+        saveState()
+    }
 
-        fullDownloadedSourceList = orderedSource
-
-        // Initial queue batch: clicked song + next 30 downloaded songs (total max 31)
-        val initialBatch = orderedSource.take(31)
-        downloadedSourceNextIndex = if (orderedSource.size > 31) 31 else orderedSource.size
-
-        originalQueue = orderedSource
+    private fun resetDownloadedWindow(targetSong: Song) {
+        fullDownloadedSourceList = originalQueue.playbackOrder(targetSong, _isShuffleEnabled.value, DOWNLOAD_WINDOW)
+        val initialBatch = fullDownloadedSourceList.take(DOWNLOAD_WINDOW)
+        downloadedSourceNextIndex = initialBatch.size % fullDownloadedSourceList.size
         _queue.value = initialBatch
-        _currentIndex.value = 0
+        _currentIndex.value = initialBatch.indexOfFirst { it.id == targetSong.id }
 
         playedSongIds.clear()
         playedKeys.clear()
@@ -215,7 +222,6 @@ class QueueManager @Inject constructor(
         }
 
         Log.d(TAG, "setDownloadedQueue initialized: active queue size=${initialBatch.size}, targetSong='${targetSong.name}', nextIndex=$downloadedSourceNextIndex")
-        saveState()
     }
 
     fun addToQueue(songs: List<Song>) {
@@ -425,7 +431,6 @@ class QueueManager @Inject constructor(
 
         _queue.value = updatedQueue
         _currentIndex.value = updatedIndex
-        originalQueue = if (_isShuffleEnabled.value) originalQueue + batch else updatedQueue
         saveState()
         onQueueAppended?.invoke(batch)
     }
@@ -433,53 +438,16 @@ class QueueManager @Inject constructor(
     fun toggleShuffle() {
         val enabled = !_isShuffleEnabled.value
         _isShuffleEnabled.value = enabled
-        
         val current = currentSong
-        if (isDownloadedQueueMode && fullDownloadedSourceList.isNotEmpty()) {
-            if (enabled) {
-                if (current != null) {
-                    val rest = fullDownloadedSourceList.filter { it.id != current.id }.shuffled()
-                    fullDownloadedSourceList = listOf(current) + rest
-                } else {
-                    fullDownloadedSourceList = fullDownloadedSourceList.shuffled()
-                }
-            } else {
-                if (originalQueue.isNotEmpty()) {
-                    fullDownloadedSourceList = originalQueue
-                }
-            }
-            val initialBatch = fullDownloadedSourceList.take(31)
-            downloadedSourceNextIndex = if (fullDownloadedSourceList.size > 31) 31 else fullDownloadedSourceList.size
-            _queue.value = initialBatch
-            _currentIndex.value = if (current != null) initialBatch.indexOfFirst { it.id == current.id }.coerceAtLeast(0) else 0
-            saveState()
-            onQueueReset?.invoke(_queue.value, _currentIndex.value)
-            return
-        }
-
-        if (enabled) {
-            originalQueue = _queue.value
-            if (current != null) {
-                val rest = _queue.value.filter { it.id != current.id }.shuffled()
-                _queue.value = listOf(current) + rest
-                _currentIndex.value = 0
-            } else {
-                _queue.value = _queue.value.shuffled()
-                _currentIndex.value = -1
-            }
-            Log.d(TAG, "toggleShuffle: enabled, queue size=${_queue.value.size}")
+        if (isDownloadedQueueMode && current != null) {
+            resetDownloadedWindow(current)
         } else {
-            if (originalQueue.isNotEmpty()) {
-                _queue.value = originalQueue
-                if (current != null) {
-                    val newIndex = originalQueue.indexOfFirst { it.id == current.id }
-                    _currentIndex.value = if (newIndex != -1) newIndex else 0
-                } else {
-                    _currentIndex.value = -1
-                }
-            }
-            Log.d(TAG, "toggleShuffle: disabled, queue size=${_queue.value.size}")
+            if (enabled || originalQueue.isEmpty()) originalQueue = _queue.value
+            val reordered = originalQueue.playbackOrder(current, enabled)
+            _queue.value = reordered
+            _currentIndex.value = reordered.indexOfFirst { it.id == current?.id }
         }
+        Log.d(TAG, "toggleShuffle: enabled=$enabled, queue size=${_queue.value.size}")
         saveState()
         onQueueReset?.invoke(_queue.value, _currentIndex.value)
     }
@@ -504,7 +472,7 @@ class QueueManager @Inject constructor(
         if (index in mutableQueue.indices) {
             val removedSong = mutableQueue.removeAt(index)
             _queue.value = mutableQueue
-            originalQueue = if (_isShuffleEnabled.value) {
+            originalQueue = if (isDownloadedQueueMode || _isShuffleEnabled.value) {
                 originalQueue.filter { it.id != removedSong.id }
             } else {
                 mutableQueue

@@ -42,7 +42,7 @@ fun HomeScreen(
                 title = state.error ?: "No music available",
                 onRetry = viewModel::retry
             )
-            else -> LazyColumn(state = list, contentPadding = PaddingValues(bottom = bottomPadding)) {
+            else -> LazyColumn(Modifier.scrollEdges(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding)) {
                 item {
                     Text("Auvra", Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp),
                         style = MaterialTheme.typography.displayLarge)
@@ -56,7 +56,9 @@ fun HomeScreen(
                     }
                     Text(heading, Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                         style = MaterialTheme.typography.titleLarge)
+                    val shelf = rememberLazyListState()
                     LazyRow(
+                        state = shelf, modifier = Modifier.scrollEdges(shelf, horizontal = true),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {

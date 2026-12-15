@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.flow.Flow
 import com.auvra.app.data.model.toSong
+import com.auvra.app.ui.components.scrollEdges
 import com.auvra.app.ui.components.SearchField
 import com.auvra.app.ui.components.SongListItem
 import com.auvra.app.ui.screens.player.PlayerViewModel
@@ -42,7 +43,7 @@ fun LibraryScreen(
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(340.dp), state = grid,
-        modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding)
+        modifier = Modifier.fillMaxSize().scrollEdges(grid), contentPadding = PaddingValues(bottom = bottomPadding)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {

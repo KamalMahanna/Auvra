@@ -99,24 +99,21 @@ class MusicPlayerManager @Inject constructor(
                 Log.d(TAG, "QueueManager onQueueAppended: Appended ${newMediaItems.size} items to ExoPlayer timeline")
             }
         }
-        queueManager.onQueueReset = { newQueue, newIndex ->
-            val player = exoPlayer
-            if (player != null) {
-                val isPlaying = player.isPlaying
-                val currentPos = player.currentPosition
-                if (newQueue.isEmpty()) {
-                    player.clearMediaItems()
-                } else {
-                    val mediaItems = newQueue.map { buildMediaItem(it) }
-                    val safeIndex = if (newIndex in mediaItems.indices) newIndex else 0
-                    val currentItem = player.currentMediaItem
-                    val targetSong = if (safeIndex in newQueue.indices) newQueue[safeIndex] else null
-                    val isSameSong = currentItem != null && targetSong != null && currentItem.mediaId == targetSong.id
-                    val startPos = if (isSameSong) currentPos else 0L
-                    player.setMediaItems(mediaItems, safeIndex, startPos)
-                    if (isPlaying) {
-                        player.play()
+        queueManager.onQueueReset = { queue, index ->
+            exoPlayer?.let { player ->
+                when {
+                    queue.isEmpty() -> player.clearMediaItems()
+                    index in queue.indices && player.currentMediaItem?.mediaId == queue[index].id -> {
+                        // Keep the playing MediaSource and its buffered audio intact. Change the
+                        // tail first, since replacing the prefix can move the current index.
+                        val current = player.currentMediaItemIndex
+                        val existing = (0 until player.mediaItemCount)
+                            .map(player::getMediaItemAt).associateBy { it.mediaId }
+                        fun item(song: Song) = existing[song.id] ?: buildMediaItem(song)
+                        player.replaceMediaItems(current + 1, player.mediaItemCount, queue.drop(index + 1).map(::item))
+                        player.replaceMediaItems(0, current, queue.take(index).map(::item))
                     }
+                    else -> player.setMediaItems(queue.map(::buildMediaItem), index.coerceIn(queue.indices), 0L)
                 }
             }
         }

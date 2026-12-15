@@ -4,6 +4,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.selection.selectable
@@ -85,7 +86,7 @@ fun SearchScreen(
                     val inset = if (tracks) 0.dp else 16.dp
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(if (tracks) 340.dp else 142.dp),
-                        state = grid, modifier = Modifier.fillMaxSize(),
+                        state = grid, modifier = Modifier.fillMaxSize().scrollEdges(grid),
                         contentPadding = PaddingValues(inset, 8.dp, inset, bottomPadding),
                         horizontalArrangement = Arrangement.spacedBy(if (tracks) 0.dp else 14.dp),
                         verticalArrangement = Arrangement.spacedBy(if (tracks) 0.dp else 18.dp)
@@ -151,7 +152,10 @@ private fun CategoryPicker(categories: List<Category>, selected: Category, onSel
         Row {
             categories.forEach { category ->
                 Box(Modifier.weight(1f).heightIn(min = 34.dp)
-                    .selectable(selected == category, role = Role.Tab, onClick = { onSelect(category) }),
+                    .selectable(
+                        selected == category, role = Role.Tab, onClick = { onSelect(category) },
+                        interactionSource = remember { MutableInteractionSource() }, indication = null
+                    ),
                     contentAlignment = Alignment.Center) {
                     Text(category.title, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }

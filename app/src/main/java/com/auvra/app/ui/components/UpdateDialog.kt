@@ -152,10 +152,12 @@ fun UpdateDialog(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
                     ) {
+                        val notes = rememberScrollState()
                         Column(
                             modifier = Modifier
                                 .padding(14.dp)
-                                .verticalScroll(rememberScrollState())
+                                .scrollEdges(notes, width = 16.dp)
+                                .verticalScroll(notes)
                         ) {
                             Text(
                                 text = "What's New:",

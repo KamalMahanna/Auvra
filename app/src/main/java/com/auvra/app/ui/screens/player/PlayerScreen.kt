@@ -4,16 +4,20 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,7 +32,12 @@ import coil3.compose.AsyncImage
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -39,6 +48,32 @@ import com.auvra.app.ui.theme.LocalDynamicThemePalette
 import com.auvra.app.ui.theme.SystemBarIcons
 
 private enum class Panel { Cover, Lyrics, Queue }
+
+// Let the sheet handle downward drags on the cover and scrollable lists consume their own drags.
+private fun Modifier.panelSwipes(panel: Panel, show: (Panel) -> Unit): Modifier =
+    pointerInput(panel) {
+        val threshold = 48.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var distance = 0f
+            val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                if (panel != Panel.Cover || overSlop < 0f) {
+                    distance = overSlop
+                    change.consume()
+                }
+            } ?: return@awaitEachGesture
+            val released = verticalDrag(start.id) { change ->
+                distance += change.positionChange().y
+                change.consume()
+            }
+            if (released) {
+                when {
+                    distance < -threshold -> show(Panel.Queue)
+                    distance > threshold -> show(Panel.Cover)
+                }
+            }
+        }
+    }
 
 @Composable
 fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modifier = Modifier) {
@@ -55,6 +90,7 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
     SystemBarIcons(lightBackground = false)
     CompositionLocalProvider(LocalContentColor provides Color.White) {
         Box(modifier.background(Color.Black)
+            .panelSwipes(panel) { panel = it }
             .pointerInput(Unit) { detectTapGestures {} }) {
             Backdrop()
             val topInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() + 32.dp
@@ -66,9 +102,18 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
                 BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 30.dp)) {
                     val wide = maxWidth >= 560.dp && maxWidth > maxHeight
                     val compact = maxHeight < 650.dp
-                    val controls = @Composable {
-                        PlayerControls(player, song, lyrics, panel, compact) { target ->
-                            panel = if (target == panel) Panel.Cover else target
+                    val credits = @Composable {
+                        Credits(player, song, panel, small = !wide && panel != Panel.Cover) {
+                            panel = if (panel == Panel.Queue) Panel.Cover else Panel.Queue
+                        }
+                    }
+                    val controls: @Composable ColumnScope.() -> Unit = {
+                        AnimatedVisibility(
+                            visible = panel == Panel.Cover,
+                            enter = expandVertically(tween(360)) + fadeIn(tween(220, 120)),
+                            exit = shrinkVertically(tween(320)) + fadeOut(tween(140))
+                        ) {
+                            PlayerControls(player, song, lyrics, compact) { panel = Panel.Lyrics }
                         }
                     }
                     if (wide) {
@@ -80,7 +125,7 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
                             }
                             Column(Modifier.weight(1f).widthIn(max = 560.dp),
                                 verticalArrangement = Arrangement.Center) {
-                                Credits(song, false)
+                                credits()
                                 if (panel != Panel.Cover) {
                                     PanelContent(panel, lyrics, player, Modifier.weight(1f))
                                 }
@@ -89,8 +134,10 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
                         }
                     } else {
                         Column(Modifier.align(Alignment.Center).widthIn(max = 560.dp).fillMaxSize()
-                            .padding(bottom = if (compact) 4.dp else 16.dp)) {
-                            PlayerTop(player, song, playing, panel, lyrics, topInset, Modifier.weight(1f)) { panel = Panel.Cover }
+                            .padding(bottom = if (compact) 8.dp else 32.dp)) {
+                            PlayerTop(player, song, playing, panel, lyrics, topInset, Modifier.weight(1f), credits) {
+                                panel = Panel.Cover
+                            }
                             controls()
                         }
                     }
@@ -118,7 +165,7 @@ private fun Backdrop() {
 @Composable
 private fun PlayerTop(
     player: PlayerViewModel, song: Song, playing: Boolean, panel: Panel, lyrics: Lyrics?,
-    topInset: Dp, modifier: Modifier, closePanel: () -> Unit
+    topInset: Dp, modifier: Modifier, credits: @Composable () -> Unit, closePanel: () -> Unit
 ) {
     val progress by animateFloatAsState(if (panel == Panel.Cover) 0f else 1f,
         tween(430, easing = CubicBezierEasing(.32f, 0f, .16f, 1f)), label = "Fold cover")
@@ -155,7 +202,7 @@ private fun PlayerTop(
         Box(Modifier.padding(start = 68.dp * progress)
             .offset { IntOffset(0, lerp((maxHeight - 63.dp).coerceAtLeast(0.dp), 0.dp, progress).roundToPx()) }
             .height(62.dp), contentAlignment = Alignment.CenterStart) {
-            Credits(song, panel != Panel.Cover)
+            credits()
         }
     }
 }
@@ -204,27 +251,44 @@ private fun Cover(player: PlayerViewModel, song: Song, fullSize: Boolean, modifi
 }
 
 @Composable
-private fun Credits(song: Song, small: Boolean) {
+private fun Credits(
+    player: PlayerViewModel, song: Song, panel: Panel, small: Boolean, toggleQueue: () -> Unit
+) {
     val titleSize by animateFloatAsState(if (small) 17f else 23f, tween(340), label = "Title")
-    Crossfade(song, label = "Credits") { item ->
-        Column(Modifier.fillMaxWidth()) {
-            Text(item.name, Modifier.basicMarquee(), maxLines = 1,
-                fontSize = titleSize.sp, lineHeight = (titleSize + 5).sp, fontWeight = FontWeight.SemiBold)
-            Text(item.primaryArtistNames, Modifier.basicMarquee(), maxLines = 1,
-                fontSize = if (small) 15.sp else 19.sp, color = Color.White.copy(.72f))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Crossfade(song, modifier = Modifier.weight(1f).semantics {
+            val label = if (panel == Panel.Queue) "Close Playing next" else "Open Playing next"
+            customActions = listOf(CustomAccessibilityAction(label) {
+                toggleQueue()
+                true
+            })
+        }, label = "Credits") { item ->
+            Column(Modifier.fillMaxWidth()) {
+                Text(item.name, Modifier.trackMarquee(), maxLines = 1,
+                    fontSize = titleSize.sp, lineHeight = (titleSize + 5).sp, fontWeight = FontWeight.SemiBold)
+                Text(item.primaryArtistNames, Modifier.trackMarquee(), maxLines = 1,
+                    fontSize = if (small) 15.sp else 19.sp, color = Color.White.copy(.72f))
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        if (panel == Panel.Queue) {
+            val shuffle by player.isShuffleEnabled.collectAsState()
+            ShuffleButton(shuffle, player::toggleShuffle)
+        } else {
+            DownloadButton(song, player, Color.White)
         }
     }
 }
 
 @Composable
 private fun PlayerControls(
-    player: PlayerViewModel, song: Song, lyrics: Lyrics?, panel: Panel, compact: Boolean,
-    toggle: (Panel) -> Unit
+    player: PlayerViewModel, song: Song, lyrics: Lyrics?, compact: Boolean,
+    openLyrics: () -> Unit
 ) {
-    val shuffle by player.isShuffleEnabled.collectAsState()
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(if (compact) 4.dp else 14.dp))
-        Scrubber(player, song.id, lyrics, panel) { toggle(Panel.Lyrics) }
+        Scrubber(player, song.id, lyrics, openLyrics)
+        Spacer(Modifier.height(if (compact) 4.dp else 16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically) {
             val skip = if (compact) 44.dp else 53.dp
@@ -232,36 +296,30 @@ private fun PlayerControls(
             PlayPause(player, if (compact) 72.dp else 92.dp, if (compact) 58.dp else 74.dp)
             Skip(player, false, 60.dp, skip)
         }
-        Spacer(Modifier.height(if (compact) 4.dp else 18.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Action(Icons.Rounded.Lyrics, "Lyrics", panel == Panel.Lyrics) { toggle(Panel.Lyrics) }
-            Row(Modifier.clip(CircleShape).background(Color.White.copy(.14f))
-                .border(.7.dp, Color.White.copy(.22f), CircleShape).padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                DownloadButton(song, player, Color.White)
-                Box(Modifier.size(1.dp, 20.dp).background(Color.White.copy(.32f)))
-                Action(Icons.Rounded.Shuffle, "Shuffle", shuffle, player::toggleShuffle)
-            }
-            Action(Icons.AutoMirrored.Rounded.QueueMusic, "Queue", panel == Panel.Queue) { toggle(Panel.Queue) }
-        }
     }
 }
 
 @Composable
-private fun Action(icon: ImageVector, label: String, active: Boolean, click: () -> Unit) {
-    val fill by animateFloatAsState(if (active) 1f else 0f, spring(.8f, 400f), label = label)
-    IconToggleButton(checked = active, onCheckedChange = { click() }) {
-        Box(Modifier.size(36.dp).background(Color.White.copy(fill * .9f), RoundedCornerShape(10.dp)),
+private fun ShuffleButton(active: Boolean, click: () -> Unit) {
+    val fill by animateFloatAsState(if (active) 1f else 0f, tween(180), label = "Shuffle")
+    Box(
+        Modifier.size(48.dp).toggleable(
+            value = active, role = Role.Switch, onValueChange = { click() },
+            interactionSource = remember { MutableInteractionSource() }, indication = null
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.size(36.dp).background(Color.White.copy(fill * .9f), CircleShape),
             contentAlignment = Alignment.Center) {
-            Icon(icon, label, Modifier.size(27.dp), tint = androidx.compose.ui.graphics.lerp(Color.White, Color.Black, fill))
+            Icon(Icons.Rounded.Shuffle, "Shuffle", Modifier.size(24.dp),
+                tint = androidx.compose.ui.graphics.lerp(Color.White, Color.Black, fill))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Scrubber(player: PlayerViewModel, id: String, lyrics: Lyrics?, panel: Panel, openLyrics: () -> Unit) {
+private fun Scrubber(player: PlayerViewModel, id: String, lyrics: Lyrics?, openLyrics: () -> Unit) {
     val playback by player.playbackState.collectAsState()
     val duration = playback.duration.coerceAtLeast(0)
     var drag by remember(id) { mutableStateOf<Float?>(null) }
@@ -271,20 +329,25 @@ private fun Scrubber(player: PlayerViewModel, id: String, lyrics: Lyrics?, panel
     val source = remember { MutableInteractionSource() }
     val dragging by source.collectIsDraggedAsState()
     val thickness by animateDpAsState(if (dragging) 11.dp else 6.dp, spring(.8f, 450f), label = "Seek")
-    if (panel != Panel.Lyrics) {
-        val preview = when {
-            lyrics == null -> "Loading lyrics…"
-            lyrics.lines.isEmpty() -> "Lyrics unavailable"
-            !lyrics.synced -> lyrics.lines.first().text
-            else -> lyrics.lines.getOrNull(lyrics.activeIndex(position))?.text?.takeIf { it.isNotBlank() } ?: "♪"
-        }
-        AnimatedContent(preview, modifier = Modifier.fillMaxWidth().height(32.dp)
+    val preview = when {
+        lyrics == null -> "Loading lyrics…"
+        lyrics.lines.isEmpty() -> "Lyrics unavailable"
+        !lyrics.synced -> lyrics.lines.first().text
+        else -> lyrics.lines.getOrNull(lyrics.activeIndex(position))?.text?.takeIf { it.isNotBlank() } ?: "♪"
+    }
+    Box(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
             .clickable(enabled = lyrics?.lines?.isNotEmpty() == true, onClick = openLyrics),
-            contentAlignment = Alignment.CenterStart,
+        contentAlignment = Alignment.BottomStart
+    ) {
+        // Tuck the line into the slider's upper padding without shrinking its touch target.
+        AnimatedContent(
+            preview, modifier = Modifier.offset(y = 7.dp),
             transitionSpec = {
                 (fadeIn(tween(250)) + slideInVertically { it / 2 }) togetherWith
                     (fadeOut(tween(170)) + slideOutVertically { -it / 2 })
-            }, label = "Lyric") {
+            }, label = "Lyric"
+        ) {
             Text(it, color = Color.White.copy(.8f), style = MaterialTheme.typography.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -345,14 +408,7 @@ private fun LyricsPanel(player: PlayerViewModel, lyrics: Lyrics) {
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize()
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                drawRect(Brush.verticalGradient(
-                    0f to Color.Transparent, .08f to Color.Black, .9f to Color.Black, 1f to Color.Transparent
-                ), blendMode = BlendMode.DstIn)
-            }, state = list,
+        LazyColumn(Modifier.fillMaxSize().scrollEdges(list, width = 46.dp), state = list,
             contentPadding = PaddingValues(top = if (lyrics.synced) maxHeight * .25f else maxHeight * .08f,
                 bottom = maxHeight * if (lyrics.synced) .65f else .1f)) {
             itemsIndexed(lyrics.lines) { index, line ->
@@ -376,10 +432,14 @@ private fun Queue(player: PlayerViewModel) {
     val songs by player.queue.collectAsState()
     val index by player.queueIndex.collectAsState()
     val list = rememberLazyListState()
-    LaunchedEffect(index) { if (index in songs.indices) list.animateScrollToItem(index) }
+    val edge = 28.dp
+    val inset = with(LocalDensity.current) { edge.roundToPx() }
+    LaunchedEffect(index, inset) {
+        if (index in songs.indices) list.animateScrollToItem(index, scrollOffset = -inset)
+    }
     Column(Modifier.fillMaxSize()) {
         Text("Playing next", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-        LazyColumn(Modifier.fillMaxWidth(), state = list) {
+        LazyColumn(Modifier.fillMaxWidth().scrollEdges(list, width = edge), state = list) {
             itemsIndexed(songs, key = { i, song -> "$i-${song.id}" }) { i, song ->
                 val dismiss = rememberSwipeToDismissBoxState()
                 SwipeToDismissBox(

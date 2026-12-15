@@ -16,7 +16,6 @@ import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.auvra.app.ui.screens.player.PlayerViewModel
@@ -55,9 +54,9 @@ fun MiniPlayer(player: PlayerViewModel, open: () -> Unit, modifier: Modifier = M
                 Artwork(it.mediumQualityImageUrl, Modifier.size(40.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(it.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(it.primaryArtistNames, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
+                    Text(it.name, Modifier.trackMarquee(), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    Text(it.primaryArtistNames, Modifier.trackMarquee(), style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
