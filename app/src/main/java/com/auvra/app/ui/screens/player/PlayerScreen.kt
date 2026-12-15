@@ -337,7 +337,10 @@ private fun Scrubber(player: PlayerViewModel, id: String, lyrics: Lyrics?, openL
     }
     Box(
         modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
-            .clickable(enabled = lyrics?.lines?.isNotEmpty() == true, onClick = openLyrics),
+            .clickable(
+                enabled = lyrics?.lines?.isNotEmpty() == true,
+                interactionSource = null, indication = null, onClick = openLyrics
+            ),
         contentAlignment = Alignment.BottomStart
     ) {
         // Tuck the line into the slider's upper padding without shrinking its touch target.
