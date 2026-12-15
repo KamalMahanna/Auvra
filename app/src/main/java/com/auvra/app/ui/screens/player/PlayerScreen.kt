@@ -332,7 +332,7 @@ private fun Scrubber(player: PlayerViewModel, id: String, lyrics: Lyrics?, openL
     val thickness by animateDpAsState(if (dragging) 11.dp else 6.dp, spring(.8f, 450f), label = "Seek")
     val preview = when {
         lyrics == null -> "Loading lyrics…"
-        lyrics.lines.isEmpty() -> "Lyrics unavailable"
+        lyrics.lines.isEmpty() -> ""
         !lyrics.synced -> lyrics.lines.first().text
         else -> lyrics.lines.getOrNull(lyrics.activeIndex(position))?.text?.takeIf { it.isNotBlank() } ?: "♪"
     }
@@ -389,11 +389,13 @@ private fun PanelContent(panel: Panel, lyrics: Lyrics?, player: PlayerViewModel,
             Panel.Cover -> Unit
             Panel.Queue -> Queue(player)
             Panel.Lyrics -> {
-                if (lyrics == null || lyrics.lines.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(if (lyrics == null) "Loading lyrics…" else "Lyrics unavailable")
+                when {
+                    lyrics == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("Loading lyrics…")
                     }
-                } else key(lyrics) { LyricsPanel(player, lyrics) }
+                    lyrics.lines.isEmpty() -> Box(Modifier.fillMaxSize())
+                    else -> key(lyrics) { LyricsPanel(player, lyrics) }
+                }
             }
         }
     }
