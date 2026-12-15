@@ -61,7 +61,6 @@ class MusicPlayerManager @Inject constructor(
     private var forwardingPlayer: Player? = null
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var progressJob: Job? = null
-    private var audioDeviceCallback: android.media.AudioDeviceCallback? = null
     private var cachingJob: Job? = null
     @Volatile
     private var wasPlayingBeforeDisconnect = false
@@ -347,7 +346,6 @@ class MusicPlayerManager @Inject constructor(
                     }
                 }
                 audioManager.registerAudioDeviceCallback(callback, null)
-                audioDeviceCallback = callback
                 Handler(Looper.getMainLooper()).post {
                     isInitialRegistrationCallback = false
                 }
@@ -382,15 +380,6 @@ class MusicPlayerManager @Inject constructor(
         }
         forwardingPlayer = newForwardingPlayer
         return newForwardingPlayer
-    }
-
-    fun playSong(song: Song) {
-        Log.d(TAG, "playSong: songId='${song.id}', name='${song.name}', artist='${song.primaryArtistNames}'")
-        if (queueManager.currentSong?.id != song.id) {
-            Log.d(TAG, "playSong: queueManager current song mismatch. Setting single song queue.")
-            queueManager.setQueue(listOf(song), 0)
-        }
-        syncQueueToPlayer(queueManager.queue.value, queueManager.currentIndex.value)
     }
 
     fun playSongFromQueue(songs: List<Song>, index: Int) {
@@ -636,27 +625,6 @@ class MusicPlayerManager @Inject constructor(
         progressJob?.cancel()
     }
 
-    fun release() {
-        Log.d(TAG, "release() invoked")
-        releaseTransitionWakeLock()
-        stopProgressUpdate()
-        cachingJob?.cancel()
-        scope.cancel()
-        audioDeviceCallback?.let { callback ->
-            try {
-                Log.d(TAG, "Unregistering audio device callback")
-                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-                audioManager.unregisterAudioDeviceCallback(callback)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to unregister audio device callback: ${e.message}", e)
-            }
-        }
-        audioDeviceCallback = null
-        exoPlayer?.release()
-        exoPlayer = null
-        forwardingPlayer = null
-    }
-
     /**
      * Builds a [MediaItem] for a [Song] synchronously.
      */
@@ -704,10 +672,6 @@ class MusicPlayerManager @Inject constructor(
             .setUri(uri)
             .setMediaMetadata(metadata)
             .build()
-    }
-
-    fun buildMediaItemForResumption(song: Song): MediaItem {
-        return buildMediaItem(song)
     }
 
     private fun triggerPreCaching() {

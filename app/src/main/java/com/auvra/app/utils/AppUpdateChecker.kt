@@ -89,7 +89,6 @@ class AppUpdateChecker @Inject constructor(
             val tagName = json.optString("tag_name", "")
             val name = json.optString("name", tagName)
             val releaseNotes = json.optString("body", "")
-            val publishedAt = json.optString("published_at", "")
             val htmlUrl = json.optString("html_url", "https://github.com/KamalMahanna/Auvra/releases")
 
             var downloadUrl = htmlUrl
@@ -125,7 +124,6 @@ class AppUpdateChecker @Inject constructor(
                     versionName = name.ifBlank { tagName },
                     releaseNotes = releaseNotes,
                     downloadUrl = downloadUrl,
-                    publishedAt = publishedAt,
                     apkSize = apkSize
                 )
             } else {

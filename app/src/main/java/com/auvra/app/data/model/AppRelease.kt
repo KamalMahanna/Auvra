@@ -8,7 +8,6 @@ data class AppRelease(
     val versionName: String,
     val releaseNotes: String,
     val downloadUrl: String,
-    val publishedAt: String,
     val apkSize: Long
 ) {
     val formattedApkSize: String

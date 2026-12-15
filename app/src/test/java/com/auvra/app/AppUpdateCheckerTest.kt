@@ -50,7 +50,6 @@ class AppUpdateCheckerTest {
             versionName = "26.09.23.62",
             releaseNotes = boilerplate,
             downloadUrl = "https://example.com",
-            publishedAt = "2026-09-23",
             apkSize = 3812580L
         )
 
@@ -73,7 +72,6 @@ class AppUpdateCheckerTest {
             versionName = "26.09.23.63",
             releaseNotes = markdownNotes,
             downloadUrl = "https://example.com",
-            publishedAt = "2026-09-23",
             apkSize = 3812580L
         )
 

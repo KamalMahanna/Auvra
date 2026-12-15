@@ -452,20 +452,6 @@ class QueueManager @Inject constructor(
         onQueueReset?.invoke(_queue.value, _currentIndex.value)
     }
 
-    fun clear() {
-        queueGeneration++
-        Log.d(TAG, "clear: clearing play queue")
-        _queue.value = emptyList()
-        originalQueue = emptyList()
-        _currentIndex.value = -1
-        isDownloadedQueueMode = false
-        fullDownloadedSourceList = emptyList()
-        playedSongIds.clear()
-        playedKeys.clear()
-        saveState()
-        onQueueReset?.invoke(emptyList(), -1)
-    }
-
     fun removeAt(index: Int) {
         Log.d(TAG, "removeAt: index=$index, queue size=${_queue.value.size}")
         val mutableQueue = _queue.value.toMutableList()

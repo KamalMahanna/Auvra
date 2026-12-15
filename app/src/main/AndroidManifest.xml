@@ -52,8 +52,6 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.auvra.app.ACTION_PLAY_PAUSE" />
                 <action android:name="com.auvra.app.ACTION_NEXT" />
-                <action android:name="com.auvra.app.ACTION_PREVIOUS" />
-                <action android:name="com.auvra.app.ACTION_UPDATE_WIDGET" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

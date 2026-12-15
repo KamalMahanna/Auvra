@@ -77,10 +77,8 @@ class MusicRepository @Inject constructor(
     fun getCachedPlaylist(id: String): Playlist? = playlistCache[id]
     fun getCachedAlbum(id: String): Album? = albumCache[id]
     fun getCachedArtist(id: String): ArtistDetail? = artistCache[id]
-    fun getCachedSong(id: String): Song? = songCache[id]
-    fun getCachedSuggestions(songId: String): List<Song>? = suggestionCache[songId]
     @Suppress("UNCHECKED_CAST")
-    fun <T> getCachedSearchResult(key: String): T? = searchCache[key] as? T
+    private fun <T> getCachedSearchResult(key: String): T? = searchCache[key] as? T
     fun getCachedModules(): List<ModuleSection>? {
         val current = cachedModules
         return if (current != null && (System.currentTimeMillis() - modulesTimestamp < 30 * 60 * 1000L)) {

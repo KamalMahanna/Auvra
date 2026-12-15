@@ -89,14 +89,6 @@ data class Song(
         get() = artists.primary.map { it.name }.joinToString(", ").ifEmpty {
             artists.all.map { it.name }.joinToString(", ")
         }
-    
-    val durationFormatted: String
-        get() {
-            val d = duration ?: return ""
-            val min = d / 60
-            val sec = d % 60
-            return "%d:%02d".format(min, sec)
-        }
 }
 
 @Immutable
@@ -143,16 +135,6 @@ data class SearchArtist(
 ) {
     val highQualityImageUrl: String?
         get() = image.lastOrNull()?.url
-
-    val mediumQualityImageUrl: String?
-        get() = image.find { it.quality == "150x150" }?.url
-            ?: image.getOrNull(1)?.url
-            ?: highQualityImageUrl
-
-    val lowQualityImageUrl: String?
-        get() = image.find { it.quality == "50x50" }?.url
-            ?: image.firstOrNull()?.url
-            ?: mediumQualityImageUrl
 }
 
 @Immutable
@@ -174,16 +156,6 @@ data class ArtistDetail(
 ) {
     val highQualityImageUrl: String?
         get() = image.lastOrNull()?.url
-
-    val mediumQualityImageUrl: String?
-        get() = image.find { it.quality == "150x150" }?.url
-            ?: image.getOrNull(1)?.url
-            ?: highQualityImageUrl
-
-    val lowQualityImageUrl: String?
-        get() = image.find { it.quality == "50x50" }?.url
-            ?: image.firstOrNull()?.url
-            ?: mediumQualityImageUrl
 }
 
 @Immutable
@@ -205,16 +177,6 @@ data class Album(
 ) {
     val highQualityImageUrl: String?
         get() = image.lastOrNull()?.url
-
-    val mediumQualityImageUrl: String?
-        get() = image.find { it.quality == "150x150" }?.url
-            ?: image.getOrNull(1)?.url
-            ?: highQualityImageUrl
-
-    val lowQualityImageUrl: String?
-        get() = image.find { it.quality == "50x50" }?.url
-            ?: image.firstOrNull()?.url
-            ?: mediumQualityImageUrl
 }
 
 @Immutable
@@ -235,16 +197,6 @@ data class Playlist(
 ) {
     val highQualityImageUrl: String?
         get() = image.lastOrNull()?.url
-
-    val mediumQualityImageUrl: String?
-        get() = image.find { it.quality == "150x150" }?.url
-            ?: image.getOrNull(1)?.url
-            ?: highQualityImageUrl
-
-    val lowQualityImageUrl: String?
-        get() = image.find { it.quality == "50x50" }?.url
-            ?: image.firstOrNull()?.url
-            ?: mediumQualityImageUrl
 }
 
 @Immutable
@@ -260,16 +212,6 @@ data class ModuleItem(
 ) {
     val highQualityImageUrl: String?
         get() = image.lastOrNull()?.url
-
-    val mediumQualityImageUrl: String?
-        get() = image.find { it.quality == "150x150" }?.url
-            ?: image.getOrNull(1)?.url
-            ?: highQualityImageUrl
-
-    val lowQualityImageUrl: String?
-        get() = image.find { it.quality == "50x50" }?.url
-            ?: image.firstOrNull()?.url
-            ?: mediumQualityImageUrl
 }
 
 @Immutable
@@ -293,15 +235,7 @@ data class DownloadedSong(
     val filePath: String,
     val imageUrl: String?,
     val fileSize: Long = 0
-) {
-    val durationFormatted: String
-        get() {
-            val d = duration ?: return ""
-            val min = d / 60
-            val sec = d % 60
-            return "%d:%02d".format(min, sec)
-        }
-}
+)
 
 fun DownloadedSong.toSong(): Song {
     val artistList = artist.split(",")

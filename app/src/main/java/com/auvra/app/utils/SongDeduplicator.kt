@@ -39,19 +39,6 @@ object SongDeduplicator {
     }
 
     /**
-     * Checks if two songs represent the same track based on normalized title and sorted artist names.
-     */
-    fun isMatch(songA: Song, songB: Song): Boolean {
-        if (songA.id == songB.id) return true
-        val normTitleA = normalize(songA.name)
-        val normTitleB = normalize(songB.name)
-        if (normTitleA.isEmpty() || normTitleB.isEmpty()) return false
-        val artistKeyA = artistKey(songA.artists)
-        val artistKeyB = artistKey(songB.artists)
-        return normTitleA == normTitleB && artistKeyA == artistKeyB
-    }
-
-    /**
      * Selects the single best representative song from a group of duplicate candidates.
      */
     private fun selectBestCandidate(group: List<Song>): Song {

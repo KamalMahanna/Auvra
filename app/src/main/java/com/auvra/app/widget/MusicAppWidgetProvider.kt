@@ -59,7 +59,7 @@ class MusicAppWidgetProvider : AppWidgetProvider() {
         Log.d(TAG, "onReceive action: $action")
 
         when (action) {
-            ACTION_PLAY_PAUSE, ACTION_NEXT, ACTION_PREVIOUS -> {
+            ACTION_PLAY_PAUSE, ACTION_NEXT -> {
                 sendActionToService(context, action)
             }
         }
@@ -80,8 +80,6 @@ class MusicAppWidgetProvider : AppWidgetProvider() {
         private const val TAG = "MusicAppWidget"
         const val ACTION_PLAY_PAUSE = "com.auvra.app.ACTION_PLAY_PAUSE"
         const val ACTION_NEXT = "com.auvra.app.ACTION_NEXT"
-        const val ACTION_PREVIOUS = "com.auvra.app.ACTION_PREVIOUS"
-        const val ACTION_UPDATE_WIDGET = "com.auvra.app.ACTION_UPDATE_WIDGET"
 
         private val widgetScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         private var lastLoadedSongId: String? = null

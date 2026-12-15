@@ -72,10 +72,6 @@ class SearchViewModel @Inject constructor(
         performSearch(_uiState.value.query)
     }
 
-    fun clearError() {
-        _uiState.value = _uiState.value.copy(error = null)
-    }
-
     private fun sanitizeError(e: Throwable, fallback: String): String {
         return if (!networkMonitor.isOnlineNow() || NetworkMonitor.isNetworkError(e)) {
             "No internet connection"

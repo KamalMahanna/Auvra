@@ -27,8 +27,6 @@ import org.jaudiotagger.tag.FieldKey
 import org.jaudiotagger.tag.images.ArtworkFactory
 
 data class DownloadState(
-    val songId: String = "",
-    val songName: String = "",
     val progress: Float = 0f,
     val isDownloading: Boolean = false,
     val isComplete: Boolean = false,
@@ -77,11 +75,7 @@ class SongDownloader @Inject constructor(
             return@withContext true
         }
 
-        val startState = DownloadState(
-            songId = song.id,
-            songName = song.name,
-            isDownloading = true
-        )
+        val startState = DownloadState(isDownloading = true)
         _downloadStates.update { it + (song.id to startState) }
 
         val tempFile = File(context.cacheDir, "temp_download_${song.id}.m4a")
@@ -97,7 +91,7 @@ class SongDownloader @Inject constructor(
 
             if (!response.isSuccessful) {
                 Log.e(TAG, "downloadSong: Download request failed with HTTP ${response.code} for URL: $downloadUrl")
-                val errorState = (_downloadStates.value[song.id] ?: DownloadState(songId = song.id, songName = song.name)).copy(
+                val errorState = (_downloadStates.value[song.id] ?: DownloadState()).copy(
                     isDownloading = false,
                     error = "Download failed: ${response.code}"
                 )
@@ -108,7 +102,7 @@ class SongDownloader @Inject constructor(
             val body = response.body
             if (body == null) {
                 Log.e(TAG, "downloadSong: Response body is null")
-                val errorState = (_downloadStates.value[song.id] ?: DownloadState(songId = song.id, songName = song.name)).copy(
+                val errorState = (_downloadStates.value[song.id] ?: DownloadState()).copy(
                     isDownloading = false,
                     error = "Empty response body"
                 )
@@ -133,7 +127,7 @@ class SongDownloader @Inject constructor(
                             downloadedBytes.toFloat() / totalBytes.toFloat()
                         } else 0f
 
-                        val progressState = (_downloadStates.value[song.id] ?: DownloadState(songId = song.id, songName = song.name, isDownloading = true)).copy(progress = progress)
+                        val progressState = (_downloadStates.value[song.id] ?: DownloadState(isDownloading = true)).copy(progress = progress)
                         _downloadStates.update { it + (song.id to progressState) }
                         updateNotification(song.name, (progress * 100).toInt())
                     }
@@ -151,8 +145,6 @@ class SongDownloader @Inject constructor(
 
             Log.d(TAG, "downloadSong: Complete! Saved to ${file.absolutePath}")
             val completeState = DownloadState(
-                songId = song.id,
-                songName = song.name,
                 progress = 1f,
                 isDownloading = false,
                 isComplete = true
@@ -167,8 +159,6 @@ class SongDownloader @Inject constructor(
             if (tempFile.exists()) tempFile.delete()
             if (file.exists()) file.delete()
             val exceptionState = DownloadState(
-                songId = song.id,
-                songName = song.name,
                 isDownloading = false,
                 error = e.message
             )

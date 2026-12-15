@@ -93,7 +93,7 @@ class MusicService : MediaLibraryService() {
                 }
 
                 val mediaItems = songs.map { song ->
-                    musicPlayerManager.buildMediaItemForResumption(song)
+                    musicPlayerManager.buildMediaItem(song)
                 }
                 val startIndex = if (currentIndex in songs.indices) currentIndex else 0
 
@@ -133,10 +133,6 @@ class MusicService : MediaLibraryService() {
             MusicAppWidgetProvider.ACTION_NEXT -> {
                 Log.d(TAG, "onStartCommand: ACTION_NEXT")
                 scope.launch { musicPlayerManager.playNext() }
-            }
-            MusicAppWidgetProvider.ACTION_PREVIOUS -> {
-                Log.d(TAG, "onStartCommand: ACTION_PREVIOUS")
-                musicPlayerManager.playPrevious()
             }
         }
         return START_STICKY
