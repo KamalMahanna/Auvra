@@ -18,14 +18,9 @@ data class AppRelease(
         }
 
     fun cleanReleaseNotes(): String {
-        if (releaseNotes.isBlank()) {
-            return "• Performance improvements and bug fixes."
-        }
-
-        val lines = releaseNotes.lines()
         val cleaned = mutableListOf<String>()
 
-        for (raw in lines) {
+        for (raw in releaseNotes.lineSequence()) {
             val line = raw.trim()
             if (line.isBlank()) continue
 
@@ -56,7 +51,7 @@ data class AppRelease(
             // Normalize bullet points to unicode bullet
             if (item.startsWith("- ") || item.startsWith("* ")) {
                 item = "• " + item.substring(2).trim()
-            } else if (!item.startsWith("• ") && !item.startsWith("•")) {
+            } else if (!item.startsWith("•")) {
                 item = "• $item"
             }
 

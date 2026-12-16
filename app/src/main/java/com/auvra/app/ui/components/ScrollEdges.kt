@@ -108,6 +108,8 @@ internal fun Modifier.softEdges(
             }
         }
         val stripSize = IntSize(ceil(strip.width / 2).toInt(), ceil(strip.height / 2).toInt())
+        // Cover the entire rounded-up layer so Clamp can't repeat an unmasked edge pixel.
+        val maskSize = Size(stripSize.width * 2f, stripSize.height * 2f)
         onDrawWithContent {
             val left = ((if (rtl) end() else start()) / band).coerceIn(0f, 1f)
             val right = ((if (rtl) start() else end()) / band).coerceIn(0f, 1f)
@@ -130,7 +132,7 @@ internal fun Modifier.softEdges(
                         scale(.5f, .5f, Offset.Zero) {
                             translate(-origin.x, -origin.y) {
                                 drawLayer(source)
-                                drawRect(mask, origin, strip, blendMode = BlendMode.DstIn)
+                                drawRect(mask, origin, maskSize, blendMode = BlendMode.DstIn)
                             }
                         }
                     }

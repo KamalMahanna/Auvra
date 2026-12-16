@@ -75,18 +75,13 @@ data class Song(
             ?: image.getOrNull(1)?.url
             ?: highQualityImageUrl
 
-    val lowQualityImageUrl: String?
-        get() = image.find { it.quality == "50x50" }?.url
-            ?: image.firstOrNull()?.url
-            ?: mediumQualityImageUrl
-    
     val highQualityDownloadUrl: String?
         get() = downloadUrl.find { it.quality == "320kbps" }?.url
             ?: downloadUrl.lastOrNull()?.url
     
     val primaryArtistNames: String
-        get() = artists.primary.map { it.name }.joinToString(", ").ifEmpty {
-            artists.all.map { it.name }.joinToString(", ")
+        get() = artists.primary.joinToString(", ") { it.name }.ifEmpty {
+            artists.all.joinToString(", ") { it.name }
         }
 }
 

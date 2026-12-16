@@ -4,22 +4,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.auvra.app.data.model.Lyrics
 import com.auvra.app.data.model.Song
-import com.auvra.app.data.repository.LyricsRepository
 import com.auvra.app.data.repository.DownloadRepository
+import com.auvra.app.data.repository.LyricsRepository
 import com.auvra.app.download.SongDownloader
 import com.auvra.app.player.MusicPlayerManager
+import com.auvra.app.player.PlaybackState
 import com.auvra.app.player.QueueManager
 import com.auvra.app.utils.NetworkMonitor
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.channelFlow
 import javax.inject.Inject
 
 @HiltViewModel
@@ -34,8 +34,8 @@ class PlayerViewModel @Inject constructor(
 
     val isOnline = networkMonitor.isOnline
     val playbackState = musicPlayerManager.playbackState
-    // Only the visible player needs sub-second updates. Keep widget refreshes and
-    // saved-position writes on the audio service's slower clock.
+
+    // Only the visible player needs sub-second position updates.
     val playhead = channelFlow {
         playbackState.collectLatest { state ->
             if (state.isPlaying && !state.isBuffering) {
@@ -56,41 +56,13 @@ class PlayerViewModel @Inject constructor(
     val downloadedSongs = downloadRepository.downloadedSongs
     val isShuffleEnabled = queueManager.isShuffleEnabled
 
-    val currentSong: StateFlow<Song?> = musicPlayerManager.playbackState
-        .map { it.currentSong }
-        .distinctUntilChanged()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = null
-        )
+    val currentSong = playbackValue(null) { it.currentSong }
+    val currentSongId = playbackValue(null) { it.currentSong?.id }
+    val isPlaying = playbackValue(false) { it.isPlaying }
+    val isBuffering = playbackValue(false) { it.isBuffering }
 
-    val currentSongId: StateFlow<String?> = musicPlayerManager.playbackState
-        .map { it.currentSong?.id }
-        .distinctUntilChanged()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = null
-        )
-
-    val isPlaying: StateFlow<Boolean> = musicPlayerManager.playbackState
-        .map { it.isPlaying }
-        .distinctUntilChanged()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = false
-        )
-
-    val isBuffering: StateFlow<Boolean> = musicPlayerManager.playbackState
-        .map { it.isBuffering }
-        .distinctUntilChanged()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = false
-        )
+    private fun <T> playbackValue(initial: T, select: (PlaybackState) -> T): StateFlow<T> =
+        playbackState.map { select(it) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), initial)
 
     suspend fun loadLyrics(song: Song, onLineSynced: (Lyrics) -> Unit) = lyricsRepository.load(song, onLineSynced)
 
