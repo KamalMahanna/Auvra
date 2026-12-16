@@ -181,9 +181,6 @@ class LyricsRepository @Inject constructor(client: OkHttpClient, private val mos
         }
 
         if (artist.isNotBlank()) {
-            val lrcHit = optional { api.search(title).match(song) }
-            recordOrWin(Lyrics.parse(lrcHit?.syncedLyrics, lrcHit?.plainLyrics))?.let { return@withContext it }
-
             recordOrWin(optional { fetchLrcRed(title, artist, duration) })?.let { return@withContext it }
 
             val bini = optional { fetchBiniLyrics(title, artist, duration, album) }
@@ -191,6 +188,10 @@ class LyricsRepository @Inject constructor(client: OkHttpClient, private val mos
             recordOrWin(bini?.second)?.let { return@withContext it }
 
             recordOrWin(optional { fetchBetterLyrics(BETTER_LYRICS_URL, title, artist, duration, album) })?.let { return@withContext it }
+
+            val lrcHit = optional { api.search(title).match(song) }
+            recordOrWin(Lyrics.parse(lrcHit?.syncedLyrics, lrcHit?.plainLyrics))?.let { return@withContext it }
+
             recordOrWin(optional { fetchBetterLyrics(BETTER_LYRICS_PORTATO_URL, title, artist, duration, album) })?.let { return@withContext it }
             recordOrWin(optional { fetchLyricsPlus(title, artist, duration, album, isrc) })?.let { return@withContext it }
             recordOrWin(optional { fetchUnison(title, artist, duration, album) })?.let { return@withContext it }

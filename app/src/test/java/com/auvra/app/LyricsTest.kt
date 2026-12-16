@@ -141,17 +141,36 @@ class LyricsTest {
             return LyricsRepository(client, moshi) to visited
         }
 
-        // 1. Stops at first source (LRCLIB) when synced lyrics are found.
+        // 1. Stops at first source (lrc.red) when synced lyrics are found, before LRCLIB or others.
         val (firstRepo, firstCalls) = repo { url ->
-            if ("lrclib.net" in url) 200 to """[{"trackName":"Song","artistName":"Artist","duration":200.0,"syncedLyrics":"[00:01.00]First","plainLyrics":null}]"""
-            else 404 to ""
+            when {
+                url.startsWith("https://lrc.red/search.json") ->
+                    200 to """{"hits":[{"isrc":"USABC1234567","title":"Song","artist":"Artist","duration":200.0}]}"""
+                url == "https://lrc.red/s/USABC1234567.ttml" ->
+                    200 to """<tt><body><div><p begin="1.0">First</p></div></body></tt>"""
+                else -> 404 to ""
+            }
         }
         val firstRes = firstRepo.load(song)
         assertTrue(firstRes.synced)
         assertEquals("First", firstRes.lines.single().text)
-        assertEquals(1, firstCalls.size)
+        assertEquals(2, firstCalls.size)
+        assertTrue(firstCalls.all { "lrc.red" in it })
 
-        // 2. Plain on LRCLIB continues through synced sources until KuGou succeeds, skipping JioSaavn & Genius.
+        // 2. Prioritizes lrc.red -> BiniLyrics -> BetterLyrics ahead of LRCLIB when available.
+        val (betterRepo, betterCalls) = repo { url ->
+            when {
+                "lyrics-api.boidu.dev/getLyrics" in url -> 200 to "[00:02.00]From BetterLyrics"
+                "lrclib.net" in url -> 200 to """[{"trackName":"Song","artistName":"Artist","duration":200.0,"syncedLyrics":"[00:01.00]From LRCLIB","plainLyrics":null}]"""
+                else -> 404 to ""
+            }
+        }
+        val betterRes = betterRepo.load(song)
+        assertTrue(betterRes.synced)
+        assertEquals("From BetterLyrics", betterRes.lines.single().text)
+        assertFalse(betterCalls.any { "lrclib.net" in it })
+
+        // 3. Plain on LRCLIB continues through remaining synced sources until KuGou succeeds, skipping JioSaavn & Genius.
         val encodedKugou = "[00:05.00]From KuGou".encodeUtf8().base64()
         val (kugouRepo, kugouCalls) = repo { url ->
             when {
