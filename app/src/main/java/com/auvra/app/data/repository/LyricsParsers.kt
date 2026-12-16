@@ -1,12 +1,11 @@
 package com.auvra.app.data.repository
 
 import com.auvra.app.data.model.LyricLine
+import com.auvra.app.data.model.LyricPart
 import com.auvra.app.data.model.Lyrics
 import com.auvra.app.data.model.decodeHtmlEntities
+import com.auvra.app.data.model.timedLyricLine
 import com.squareup.moshi.Moshi
-import org.w3c.dom.Element
-import org.w3c.dom.Node
-import org.xml.sax.InputSource
 import java.io.StringReader
 import java.text.Normalizer
 import java.util.Locale
@@ -14,6 +13,9 @@ import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.abs
 import kotlin.math.min
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import org.xml.sax.InputSource
 
 private val fromSuffix = Regex("""(?i)\s*[\[(]from [^\])]*[\])]|\s*[\[(]from .+$""")
 private val creditNoise = listOf(
@@ -114,48 +116,44 @@ internal fun parseTtmlLyrics(ttml: String): Lyrics = runCatching {
     val lines = ArrayList<LyricLine>(paragraphs.length)
     for (i in 0 until paragraphs.length) {
         val p = paragraphs.item(i) as? Element ?: continue
-        val lead = StringBuilder()
-        val backing = StringBuilder()
-        var firstSpanBegin: Long? = null
-        collectTtmlText(p, lead, backing, inBacking = false) { spanTime ->
-            if (firstSpanBegin == null || spanTime < firstSpanBegin!!) firstSpanBegin = spanTime
+        val lead = mutableListOf<LyricPart>()
+        val backing = mutableListOf<LyricPart>()
+        collectTtmlText(p, lead, backing)
+        if (backing.isNotEmpty()) {
+            lead += LyricPart(" ")
+            lead += backing
         }
-        val combined = buildString {
-            append(lead.toString().trim())
-            val bg = backing.toString().trim()
-            if (bg.isNotEmpty()) {
-                if (isNotEmpty()) append(' ')
-                append(bg)
-            }
-        }
-        val begin = listOfNotNull(parseTtmlTimeMs(p.getAttribute("begin")), firstSpanBegin).minOrNull() ?: continue
-        val text = decodeHtmlEntities(combined).replace(whitespace, " ").trim()
-        if (text.isNotEmpty()) lines += LyricLine(begin, text)
+        val firstSpan = lead.mapNotNull { it.startMs }.minOrNull()
+        val begin = listOfNotNull(parseTtmlTimeMs(p.getAttribute("begin")), firstSpan).minOrNull() ?: continue
+        val line = timedLyricLine(begin, lead, p.ttmlEnd(begin))
+        if (line.text.isNotEmpty()) lines += line
     }
     Lyrics(lines.sortedBy { it.timeMs })
 }.getOrDefault(Lyrics(emptyList()))
 
+private fun Element.ttmlEnd(begin: Long?): Long? =
+    parseTtmlTimeMs(getAttribute("end")) ?: begin?.let { start ->
+        parseTtmlTimeMs(getAttribute("dur"))?.let { start + it }
+    }
+
 private fun collectTtmlText(
     node: Node,
-    lead: StringBuilder,
-    backing: StringBuilder,
-    inBacking: Boolean,
-    onSpanTime: (Long) -> Unit
+    target: MutableList<LyricPart>,
+    backing: MutableList<LyricPart>,
+    begin: Long? = null,
+    end: Long? = null
 ) {
     val children = node.childNodes
     for (i in 0 until children.length) {
-        when (val child = children.item(i)) {
-            is Element -> {
-                val role = child.qualifiedAttr("ttm:role")
-                if (role in skippedTtmlRoles) continue
-                val childBacking = inBacking || role == "x-bg"
-                parseTtmlTimeMs(child.getAttribute("begin"))?.let(onSpanTime)
-                collectTtmlText(child, lead, backing, childBacking, onSpanTime)
-            }
-            else -> if (child.nodeType == Node.TEXT_NODE) {
-                val target = if (inBacking) backing else lead
-                target.append(child.textContent.orEmpty())
-            }
+        val child = children.item(i)
+        if (child is Element) {
+            val role = child.qualifiedAttr("ttm:role")
+            if (role in skippedTtmlRoles) continue
+            val start = parseTtmlTimeMs(child.getAttribute("begin"))
+            val until = child.ttmlEnd(start) ?: if (start == null) end else null
+            collectTtmlText(child, if (role == "x-bg") backing else target, backing, start ?: begin, until)
+        } else if (child.nodeType == Node.TEXT_NODE || child.nodeType == Node.CDATA_SECTION_NODE) {
+            target += LyricPart(child.textContent.orEmpty(), begin, end)
         }
     }
 }
@@ -194,11 +192,11 @@ private val ttElement = Regex("""<tt(?:\s|>)""", RegexOption.IGNORE_CASE)
 private val providerErrorText = Regex("""(?i)\b(?:lyrics? (?:not found|unavailable)|error)\b""")
 private val metadataTagLine = Regex("""\[[A-Za-z]+:.*]""")
 private val karaokeLine = Regex("""^\[(\d{1,8}),(\d{1,8})](.*)$""")
-private val karaokeWordTime = Regex("""\(\d{1,8},\d{1,8}(?:,\d{1,8})?\)""")
+private val karaokeWordTime = Regex("""\((\d{1,8}),(\d{1,8})(?:,\d{1,8})?\)""")
 private val karaokeContentAttr = Regex("""LyricContent\s*=\s*"([^"]*)"""", RegexOption.IGNORE_CASE)
 private val contentKeys = listOf(
     "ttml", "ttmlContent", "lyrics", "lrc", "content", "text",
-    "plainLyrics", "syncedLyrics", "line", "lines", "lyric",
+    "syncedLyrics", "plainLyrics", "line", "lines", "lyric",
     "data", "result", "response"
 )
 
@@ -278,8 +276,23 @@ internal fun parseKaraokeLrc(raw: String): Lyrics {
     val lines = karaokeBody(raw).lineSequence().mapNotNull { source ->
         val match = karaokeLine.matchEntire(source.trim()) ?: return@mapNotNull null
         val start = match.groupValues[1].toLong()
-        val text = decodeHtmlEntities(match.groupValues[3].replace(karaokeWordTime, "")).trim()
-        if (text.isEmpty()) null else LyricLine(start, text)
+        val body = match.groupValues[3].trim()
+        val markers = karaokeWordTime.findAll(body).toList()
+        if (markers.isEmpty()) return@mapNotNull LyricLine(start, decodeHtmlEntities(body))
+        // YRC places each timestamp before its text, QRC puts it after.
+        val prefix = markers.first().range.first == 0
+        val parts = buildList {
+            var cursor = 0
+            markers.forEachIndexed { i, marker ->
+                val from = if (prefix) marker.range.last + 1 else cursor
+                val to = if (prefix) markers.getOrNull(i + 1)?.range?.first ?: body.length else marker.range.first
+                val time = marker.groupValues[1].toLong()
+                add(LyricPart(body.substring(from, to), time, time + marker.groupValues[2].toLong()))
+                cursor = marker.range.last + 1
+            }
+            if (!prefix && cursor < body.length) add(LyricPart(body.substring(cursor)))
+        }
+        timedLyricLine(start, parts, start + match.groupValues[2].toLong()).takeIf { it.text.isNotEmpty() }
     }.sortedBy { it.timeMs }.toList()
     return Lyrics(lines)
 }

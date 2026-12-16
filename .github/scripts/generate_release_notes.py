@@ -2,7 +2,6 @@
 import os
 import re
 import subprocess
-import sys
 
 
 def get_previous_tag():

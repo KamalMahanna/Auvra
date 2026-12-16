@@ -56,18 +56,18 @@ class HomeViewModel @Inject constructor(
         if (cached != null) {
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
-                sections = cached.sortedBy { it.position },
+                sections = cached,
                 error = null
             )
-        } else {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            return
         }
+        _uiState.value = _uiState.value.copy(isLoading = true, error = null)
         viewModelScope.launch {
             val result = musicRepository.getModules()
             result.onSuccess { sections ->
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    sections = sections.sortedBy { it.position }
+                    sections = sections
                 )
             }.onFailure { e ->
                 if (_uiState.value.sections.isEmpty()) {
@@ -214,16 +214,8 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun clearSelectedPlaylist() {
-        _uiState.value = _uiState.value.copy(selectedPlaylist = null)
-    }
-
-    fun clearSelectedAlbum() {
-        _uiState.value = _uiState.value.copy(selectedAlbum = null)
-    }
-
-    fun clearSelectedArtist() {
-        _uiState.value = _uiState.value.copy(selectedArtistDetail = null)
+    fun clearSelection() {
+        _uiState.value = _uiState.value.copy(selectedPlaylist = null, selectedAlbum = null, selectedArtistDetail = null)
     }
 
     companion object {

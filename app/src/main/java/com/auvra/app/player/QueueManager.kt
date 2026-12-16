@@ -363,7 +363,7 @@ class QueueManager @Inject constructor(
         loadingGeneration = generation
 
         try {
-            val result = musicRepository.getSongSuggestions(current.id, 20)
+            val result = musicRepository.getSongSuggestions(current.id)
             result.onSuccess { suggestions ->
                 Log.d(TAG, "loadMoreSuggestions: successfully retrieved ${suggestions.size} suggestions")
                 // A new selection may have replaced the entire queue during the request.

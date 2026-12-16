@@ -1,6 +1,50 @@
 package com.auvra.app.data.model
 
-data class LyricLine(val timeMs: Long?, val text: String)
+// Offsets refer to the displayed text, including any spaces between repeated words.
+data class LyricSpan(val start: Int, val end: Int, val startMs: Long, val endMs: Long) {
+    fun progress(positionMs: Long): Float = when {
+        positionMs <= startMs -> 0f
+        positionMs >= endMs -> 1f
+        else -> (positionMs - startMs).toFloat() / (endMs - startMs)
+    }
+}
+
+data class LyricLine(val timeMs: Long?, val text: String, val spans: List<LyricSpan> = emptyList())
+
+internal data class LyricPart(val text: String, val startMs: Long? = null, val endMs: Long? = null)
+
+// Build the text and its offsets together. Adjacent timed pieces can be syllables of one word.
+internal fun timedLyricLine(startMs: Long, parts: List<LyricPart>, endMs: Long? = null): LyricLine {
+    val text = StringBuilder()
+    val spans = mutableListOf<LyricSpan>()
+    var space = false
+    for ((index, part) in parts.withIndex()) {
+        val before = text.length
+        for (char in decodeHtmlEntities(part.text)) {
+            if (char.isWhitespace()) {
+                space = text.isNotEmpty()
+            } else {
+                if (space) text.append(' ')
+                space = false
+                text.append(char)
+            }
+        }
+        val start = part.startMs ?: continue
+        if (text.length == before || start < 0) continue
+        val from = if (text[before] == ' ') before + 1 else before
+        // An empty trailing stamp can close the previous syllable. Keep explicit pauses intact.
+        val end = part.endMs?.takeIf { it > start }
+            ?: (index + 1 until parts.size).firstNotNullOfOrNull { parts[it].startMs?.takeIf { t -> t > start } }
+            ?: endMs?.takeIf { it > start }
+            ?: (start + 800)
+        spans += LyricSpan(from, text.length, start, end)
+    }
+    val content = text.toString()
+    // Backing vocals can overlap the lead, so keep explicit spans in text order.
+    // A single timestamp around a whole phrase carries no word boundaries.
+    if (spans.size == 1 && ' ' in content) return LyricLine(startMs, content)
+    return LyricLine(startMs, content, spans)
+}
 
 data class Lyrics(val lines: List<LyricLine>) {
     val synced = lines.firstOrNull()?.timeMs != null
@@ -17,20 +61,34 @@ data class Lyrics(val lines: List<LyricLine>) {
         private val voiceTag = Regex("""^\s*(?:<R>|v\d+:)\s*""", RegexOption.IGNORE_CASE)
         private val offset = Regex("""(?i)\[offset:([+-]?\d+)]""")
 
+        private data class LrcRow(val start: Long, val body: String, val delta: Long)
+
+        private fun MatchResult.millis(): Long {
+            val (minutes, seconds, fraction) = destructured
+            return minutes.toLong() * 60000 + seconds.toLong() * 1000 + fraction.padEnd(3, '0').toLong()
+        }
+
         fun parse(synced: String?, plain: String?): Lyrics {
             val lrc = synced.orEmpty()
             val shift = offset.find(lrc)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            val timed = lrc.lineSequence().flatMap { row ->
-                val text = decodeHtmlEntities(
-                    row.replace(stamp, "").replace(wordStamp, "").replace(voiceTag, "").trim()
-                )
-                stamp.findAll(row).map { match ->
-                    val (minutes, seconds, fraction) = match.destructured
-                    val ms = minutes.toLong() * 60000 + seconds.toLong() * 1000 +
-                        fraction.padEnd(3, '0').toLong() - shift
-                    LyricLine(ms.coerceAtLeast(0), text)
+            val rows = lrc.lineSequence().flatMap { row ->
+                val body = row.replace(stamp, "").replace(voiceTag, "").trim()
+                val stamps = stamp.findAll(row).map { it.millis() }.toList()
+                stamps.map { time -> LrcRow((time - shift).coerceAtLeast(0), body, time - stamps.first() - shift) }
+            }.sortedBy { it.start }.toList()
+            val timed = rows.mapIndexed { index, row ->
+                val markers = wordStamp.findAll(row.body).toList()
+                if (markers.isEmpty()) return@mapIndexed LyricLine(row.start, decodeHtmlEntities(row.body))
+                val parts = buildList {
+                    add(LyricPart(row.body.substring(0, markers.first().range.first)))
+                    markers.forEachIndexed { i, marker ->
+                        val until = markers.getOrNull(i + 1)?.range?.first ?: row.body.length
+                        val text = row.body.substring(marker.range.last + 1, until)
+                        add(LyricPart(text, (marker.millis() + row.delta).coerceAtLeast(0)))
+                    }
                 }
-            }.sortedBy { it.timeMs }.toList()
+                timedLyricLine(row.start, parts, rows.getOrNull(index + 1)?.start)
+            }
             // Blank timed lines mark gaps between verses. Never invent timings for plain text.
             if (timed.any { it.text.isNotBlank() }) return Lyrics(timed)
             return Lyrics(plain.orEmpty().lineSequence().map { decodeHtmlEntities(it.trim()) }

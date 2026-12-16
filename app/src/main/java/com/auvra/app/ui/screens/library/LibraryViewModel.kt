@@ -16,11 +16,10 @@ import javax.inject.Inject
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val downloadRepository: DownloadRepository,
-    private val songDownloader: SongDownloader
+    songDownloader: SongDownloader
 ) : ViewModel() {
 
-    val downloadedSongs: StateFlow<List<DownloadedSong>> = downloadRepository.downloadedSongs
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val downloadedSongs = downloadRepository.downloadedSongs
 
     val isUpdating: StateFlow<Boolean> = combine(
         downloadRepository.isRefreshing,
@@ -30,10 +29,6 @@ class LibraryViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     init {
-        refresh()
-    }
-
-    fun refresh() {
         viewModelScope.launch {
             downloadRepository.refreshDownloadedSongs()
         }

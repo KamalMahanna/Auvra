@@ -45,12 +45,10 @@ class SearchViewModel @Inject constructor(
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
-    private var downloadedSongsCache: List<DownloadedSong> = emptyList()
 
     init {
         viewModelScope.launch {
-            downloadRepository.downloadedSongs.collect { songs ->
-                downloadedSongsCache = songs
+            downloadRepository.downloadedSongs.collect {
                 if (!networkMonitor.isOnlineNow() && _uiState.value.query.isNotBlank()) {
                     performOfflineSearch(_uiState.value.query)
                 }
@@ -123,10 +121,10 @@ class SearchViewModel @Inject constructor(
             val playlistsResult = playlistsDeferred.await()
 
             if (songsResult.isSuccess || albumsResult.isSuccess || artistsResult.isSuccess || playlistsResult.isSuccess) {
-                val rawSongs = songsResult.getOrNull()?.results ?: emptyList()
-                val rawAlbums = albumsResult.getOrNull()?.results ?: emptyList()
-                val rawArtists = artistsResult.getOrNull()?.results ?: emptyList()
-                val rawPlaylists = playlistsResult.getOrNull()?.results ?: emptyList()
+                val rawSongs = songsResult.getOrNull().orEmpty()
+                val rawAlbums = albumsResult.getOrNull().orEmpty()
+                val rawArtists = artistsResult.getOrNull().orEmpty()
+                val rawPlaylists = playlistsResult.getOrNull().orEmpty()
 
                 // Deduplicate and sort songs by playCount desc
                 val cleanSongs = SongDeduplicator.deduplicate(rawSongs)
@@ -184,7 +182,7 @@ class SearchViewModel @Inject constructor(
             return
         }
 
-        val matchingSongs = downloadedSongsCache.filter { ds ->
+        val matchingSongs = downloadRepository.downloadedSongs.value.filter { ds ->
             ds.name.contains(q, ignoreCase = true) ||
             ds.artist.contains(q, ignoreCase = true) ||
             (ds.album?.contains(q, ignoreCase = true) == true)
@@ -202,22 +200,16 @@ class SearchViewModel @Inject constructor(
     }
 
     fun selectArtist(artistId: String) {
-        val cached = musicRepository.getCachedArtist(artistId)
-        if (cached != null) {
-            val deduplicatedTopSongs = SongDeduplicator.deduplicate(cached.topSongs)
-            val cleanDetail = if (cached.topSongs != null) cached.copy(topSongs = deduplicatedTopSongs) else cached
-            _uiState.value = _uiState.value.copy(isArtistDetailLoading = false, selectedArtistDetail = cleanDetail)
-        } else {
+        if (musicRepository.getCachedArtist(artistId) == null) {
             _uiState.value = _uiState.value.copy(isArtistDetailLoading = true, selectedArtistDetail = null)
         }
         viewModelScope.launch {
             musicRepository.getArtistById(artistId)
                 .onSuccess { detail ->
-                    val deduplicatedTopSongs = SongDeduplicator.deduplicate(detail.topSongs)
-                    val cleanDetail = if (detail.topSongs != null) detail.copy(topSongs = deduplicatedTopSongs) else detail
+                    val songs = detail.topSongs?.let(SongDeduplicator::deduplicate)
                     _uiState.value = _uiState.value.copy(
                         isArtistDetailLoading = false,
-                        selectedArtistDetail = cleanDetail
+                        selectedArtistDetail = detail.copy(topSongs = songs)
                     )
                 }
                 .onFailure { e ->
@@ -232,22 +224,16 @@ class SearchViewModel @Inject constructor(
     }
 
     fun selectPlaylist(playlistId: String) {
-        val cached = musicRepository.getCachedPlaylist(playlistId)
-        if (cached != null) {
-            val deduplicatedSongs = SongDeduplicator.deduplicate(cached.songs)
-            val cleanDetail = if (cached.songs != null) cached.copy(songs = deduplicatedSongs) else cached
-            _uiState.value = _uiState.value.copy(isPlaylistDetailLoading = false, selectedPlaylist = cleanDetail)
-        } else {
+        if (musicRepository.getCachedPlaylist(playlistId) == null) {
             _uiState.value = _uiState.value.copy(isPlaylistDetailLoading = true, selectedPlaylist = null)
         }
         viewModelScope.launch {
             musicRepository.getPlaylistById(playlistId)
                 .onSuccess { detail ->
-                    val deduplicatedSongs = SongDeduplicator.deduplicate(detail.songs)
-                    val cleanDetail = if (detail.songs != null) detail.copy(songs = deduplicatedSongs) else detail
+                    val songs = detail.songs?.let(SongDeduplicator::deduplicate)
                     _uiState.value = _uiState.value.copy(
                         isPlaylistDetailLoading = false,
-                        selectedPlaylist = cleanDetail
+                        selectedPlaylist = detail.copy(songs = songs)
                     )
                 }
                 .onFailure { e ->
@@ -262,22 +248,16 @@ class SearchViewModel @Inject constructor(
     }
 
     fun selectAlbum(albumId: String) {
-        val cached = musicRepository.getCachedAlbum(albumId)
-        if (cached != null) {
-            val deduplicatedSongs = SongDeduplicator.deduplicate(cached.songs)
-            val cleanDetail = if (cached.songs != null) cached.copy(songs = deduplicatedSongs) else cached
-            _uiState.value = _uiState.value.copy(isAlbumDetailLoading = false, selectedAlbum = cleanDetail)
-        } else {
+        if (musicRepository.getCachedAlbum(albumId) == null) {
             _uiState.value = _uiState.value.copy(isAlbumDetailLoading = true, selectedAlbum = null)
         }
         viewModelScope.launch {
             musicRepository.getAlbumById(albumId)
                 .onSuccess { detail ->
-                    val deduplicatedSongs = SongDeduplicator.deduplicate(detail.songs)
-                    val cleanDetail = if (detail.songs != null) detail.copy(songs = deduplicatedSongs) else detail
+                    val songs = detail.songs?.let(SongDeduplicator::deduplicate)
                     _uiState.value = _uiState.value.copy(
                         isAlbumDetailLoading = false,
-                        selectedAlbum = cleanDetail
+                        selectedAlbum = detail.copy(songs = songs)
                     )
                 }
                 .onFailure { e ->
@@ -291,15 +271,7 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    fun clearSelectedArtist() {
-        _uiState.value = _uiState.value.copy(selectedArtistDetail = null)
-    }
-
-    fun clearSelectedPlaylist() {
-        _uiState.value = _uiState.value.copy(selectedPlaylist = null)
-    }
-
-    fun clearSelectedAlbum() {
-        _uiState.value = _uiState.value.copy(selectedAlbum = null)
+    fun clearSelection() {
+        _uiState.value = _uiState.value.copy(selectedPlaylist = null, selectedAlbum = null, selectedArtistDetail = null)
     }
 }

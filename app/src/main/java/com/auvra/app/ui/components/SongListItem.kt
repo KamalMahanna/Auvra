@@ -69,7 +69,7 @@ private fun PlayingBars(playing: Boolean) {
 @Composable
 fun DownloadButton(song: Song, player: PlayerViewModel, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     val states by player.downloadStates.collectAsState()
-    val downloads by player.downloadedSongs.collectAsState(initial = emptyList())
+    val downloads by player.downloadedSongs.collectAsState()
     val state = states[song.id]
     val downloaded = remember(song, downloads, state?.isComplete) {
         song.url.startsWith("/") || song.url.startsWith("file:") || player.isSongDownloaded(song)

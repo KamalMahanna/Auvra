@@ -65,21 +65,73 @@ class LyricsTest {
         """.trimIndent()
         val parsedTtml = parseTtmlLyrics(ttml)
         assertTrue(parsedTtml.synced)
-        assertEquals(listOf(LyricLine(27395L, "I enough (oh)")), parsedTtml.lines)
+        assertEquals(LyricLine(27395L, "I enough (oh)", listOf(
+            LyricSpan(0, 1, 27395, 27500),
+            LyricSpan(2, 3, 27500, 27600),
+            LyricSpan(3, 8, 27600, 29000)
+        )), parsedTtml.lines.single())
 
         val enhanced = Lyrics.parse("[00:10.00]<00:10.00>Hi <00:10.50>there&#x27;s", null)
         assertTrue(enhanced.synced)
-        assertEquals(listOf(LyricLine(10000L, "Hi there's")), enhanced.lines)
+        assertEquals(LyricLine(10000L, "Hi there's", listOf(
+            LyricSpan(0, 2, 10000, 10500), LyricSpan(3, 10, 10500, 11300)
+        )), enhanced.lines.single())
 
         val karaoke = parseProviderLyrics("[1000,500](1000,200)Hel(1200,300)lo", moshi)
         assertTrue(karaoke.synced)
-        assertEquals(listOf(LyricLine(1000L, "Hello")), karaoke.lines)
+        assertEquals(LyricLine(1000L, "Hello", listOf(
+            LyricSpan(0, 3, 1000, 1200), LyricSpan(3, 5, 1200, 1500)
+        )), karaoke.lines.single())
+        assertEquals(karaoke, parseKaraokeLrc("[1000,500]Hel(1000,200)lo(1200,300)"))
 
         val wrapped = parseProviderLyrics("""{"data":{"lyrics":"[00:01.00]Wrapped"}}""", moshi)
         assertTrue(wrapped.synced)
         assertEquals("Wrapped", wrapped.lines.single().text)
 
         assertTrue(parseProviderLyrics("""{"isError":true,"lyrics":"Lyrics not found"}""", moshi).lines.isEmpty())
+    }
+
+    @Test fun enhancedLrcShiftsRepeatedChorusesAndHonorsClosingStamps() {
+        val lyrics = Lyrics.parse("""
+            [offset:+100]
+            [00:02][00:12]<00:02>Go <00:02.40>go<00:03>
+            [00:04]Just a line
+            [00:05]<00:05>One <00:05.50>two
+            [00:06]
+        """.trimIndent(), null)
+        assertEquals(listOf(LyricSpan(0, 2, 1900, 2300), LyricSpan(3, 5, 2300, 2900)), lyrics.lines.first().spans)
+        assertEquals(listOf(LyricSpan(0, 2, 11900, 12300), LyricSpan(3, 5, 12300, 12900)), lyrics.lines.last().spans)
+        assertTrue(lyrics.lines[1].spans.isEmpty())
+        assertEquals(5900L, lyrics.lines[2].spans.last().endMs)
+        assertTrue(lyrics.lines[3].spans.isEmpty())
+    }
+
+    @Test fun explicitPausesAndNestedTtmlSurviveSeeking() {
+        val line = parseTtmlLyrics("""
+            <tt><body><p begin="1s" end="4s">
+              <span begin="1s" end="1.5s"><span>Go</span></span>
+              <span begin="2s" dur="1s">go</span>
+            </p></body></tt>
+        """.trimIndent()).lines.single()
+        assertEquals("Go go", line.text)
+        assertEquals(1f, line.spans.first().progress(1750))
+        assertEquals(0f, line.spans.last().progress(1750))
+        assertEquals(.5f, line.spans.last().progress(2500))
+        assertEquals(.5f, line.spans.first().progress(1250))
+    }
+
+    @Test fun simultaneousBackingVocalsKeepTheirOwnTimesInDisplayOrder() {
+        val line = parseTtmlLyrics("""
+            <tt xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body>
+              <p begin="1s" end="4s">
+                <span begin="1s" end="2s">Hold</span> <span begin="3s" end="4s">on</span>
+                <span ttm:role="x-bg"><span begin="2.5s" end="3.5s">(oh)</span></span>
+              </p>
+            </body></tt>
+        """.trimIndent()).lines.single()
+        assertEquals("Hold on (oh)", line.text)
+        assertEquals(listOf(1000L, 3000L, 2500L), line.spans.map { it.startMs })
+        assertEquals(.5f, line.spans.last().progress(3000))
     }
 
     @Test fun matchesLrcRedStripsKugouAndParsesGeniusHtml() {
@@ -169,6 +221,23 @@ class LyricsTest {
         assertTrue(betterRes.synced)
         assertEquals("From BetterLyrics", betterRes.lines.single().text)
         assertFalse(betterCalls.any { "lrclib.net" in it })
+
+        val (upgradeRepo, upgradeCalls) = repo { url ->
+            when {
+                "lrclib.net" in url -> 200 to """[{"trackName":"Song","artistName":"Artist","duration":200.0,"syncedLyrics":"[00:01]Go away"}]"""
+                "/v2/lyrics/get" in url -> 200 to """{"lyrics":[{"time":1000,"duration":2300,"syllabus":[
+                    {"text":"Go ", "time":1000,"duration":500},{"text":"a","time":1800},{"text":"way","time":2000}
+                ]}]}"""
+                else -> 404 to ""
+            }
+        }
+        val initial = mutableListOf<Lyrics>()
+        val upgraded = upgradeRepo.load(song) { initial += it }
+        assertEquals(LyricLine(1000, "Go away"), initial.single().lines.single())
+        assertEquals(LyricLine(1000, "Go away", listOf(
+            LyricSpan(0, 2, 1000, 1500), LyricSpan(3, 4, 1800, 2000), LyricSpan(4, 7, 2000, 3300)
+        )), upgraded.lines.single())
+        assertFalse(upgradeCalls.any { "unison" in it || "kugou" in it })
 
         // 3. Plain on LRCLIB continues through remaining synced sources until KuGou succeeds, skipping JioSaavn & Genius.
         val encodedKugou = "[00:05.00]From KuGou".encodeUtf8().base64()

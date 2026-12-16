@@ -31,7 +31,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
@@ -42,6 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import com.auvra.app.data.model.LyricLine
 import com.auvra.app.data.model.Lyrics
 import com.auvra.app.data.model.Song
 import com.auvra.app.ui.components.*
@@ -84,7 +84,7 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
     val online by player.isOnline.collectAsState()
     var panel by remember { mutableStateOf(Panel.Cover) }
     val lyrics = key(song, online) {
-        produceState<Lyrics?>(null) { value = player.loadLyrics(song) }.value
+        produceState<Lyrics?>(null) { value = player.loadLyrics(song) { value = it } }.value
     }
     val back = { if (panel == Panel.Cover) onCollapse() else panel = Panel.Cover }
     BackHandler(onBack = back)
@@ -128,7 +128,7 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
                                 verticalArrangement = Arrangement.Center) {
                                 credits()
                                 if (panel != Panel.Cover) {
-                                    PanelContent(panel, lyrics, player, Modifier.weight(1f))
+                                    PanelContent(panel, lyrics, player, playing, Modifier.weight(1f))
                                 }
                                 controls()
                             }
@@ -180,7 +180,7 @@ private fun PlayerTop(
             enter = fadeIn(tween(250, 160)) + slideInVertically(tween(380)) { it / 6 },
             exit = fadeOut(tween(130))
         ) {
-            PanelContent(panel, lyrics, player, Modifier.fillMaxSize())
+            PanelContent(panel, lyrics, player, playing, Modifier.fillMaxSize())
         }
         val thumbTap = if (panel == Panel.Cover) Modifier else Modifier.clickable(onClick = closePanel)
         if (maxWidth < 560.dp && song.highQualityImageUrl != null) {
@@ -331,10 +331,11 @@ private fun Scrubber(player: PlayerViewModel, id: String, lyrics: Lyrics?, openL
     val dragging by source.collectIsDraggedAsState()
     val thickness by animateDpAsState(if (dragging) 11.dp else 6.dp, spring(.8f, 450f), label = "Seek")
     val preview = when {
-        lyrics == null -> "Loading lyrics…"
-        lyrics.lines.isEmpty() -> ""
-        !lyrics.synced -> lyrics.lines.first().text
-        else -> lyrics.lines.getOrNull(lyrics.activeIndex(position))?.text?.takeIf { it.isNotBlank() } ?: "♪"
+        lyrics == null -> LyricLine(null, "Loading lyrics…")
+        lyrics.lines.isEmpty() -> LyricLine(null, "")
+        !lyrics.synced -> lyrics.lines.first()
+        else -> lyrics.lines.getOrNull(lyrics.activeIndex(position))?.takeIf { it.text.isNotBlank() }
+            ?: LyricLine(null, "♪")
     }
     Box(
         modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
@@ -352,8 +353,14 @@ private fun Scrubber(player: PlayerViewModel, id: String, lyrics: Lyrics?, openL
                     (fadeOut(tween(170)) + slideOutVertically { -it / 2 })
             }, label = "Lyric"
         ) {
-            Text(it, color = Color.White.copy(.8f), style = MaterialTheme.typography.titleMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (it.spans.isEmpty()) {
+                Text(it.text, color = Color.White.copy(.8f), style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else {
+                val live = playback.isPlaying && !playback.isBuffering && drag == null
+                WordSyncedText(it, { position }, if (live) player::lyricPositionMs else null,
+                    MaterialTheme.typography.titleMedium, singleLine = true)
+            }
         }
     }
     Slider(
@@ -383,7 +390,9 @@ private fun time(ms: Long): String {
 }
 
 @Composable
-private fun PanelContent(panel: Panel, lyrics: Lyrics?, player: PlayerViewModel, modifier: Modifier) {
+private fun PanelContent(
+    panel: Panel, lyrics: Lyrics?, player: PlayerViewModel, playing: Boolean, modifier: Modifier
+) {
     Crossfade(panel, modifier, label = "Player content") {
         when (it) {
             Panel.Cover -> Unit
@@ -394,40 +403,16 @@ private fun PanelContent(panel: Panel, lyrics: Lyrics?, player: PlayerViewModel,
                         Text("Loading lyrics…")
                     }
                     lyrics.lines.isEmpty() -> Box(Modifier.fillMaxSize())
-                    else -> key(lyrics) { LyricsPanel(player, lyrics) }
+                    else -> key(lyrics) {
+                        LyricsPanel(
+                            lyrics = lyrics,
+                            playback = player.playhead.collectAsStateWithLifecycle(),
+                            playing = playing,
+                            livePosition = player::lyricPositionMs,
+                            onSeek = player::seekTo
+                        )
+                    }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LyricsPanel(player: PlayerViewModel, lyrics: Lyrics) {
-    val playback = player.playhead.collectAsStateWithLifecycle()
-    val active by remember(lyrics) { derivedStateOf { lyrics.activeIndex(playback.value) } }
-    val list = rememberLazyListState()
-    val dragging by list.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(active, dragging) {
-        if (!dragging && lyrics.synced) {
-            snapshotFlow { list.isScrollInProgress }.first { !it }
-            list.animateScrollToItem(active.coerceAtLeast(0))
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().scrollEdges(list, width = 46.dp), state = list,
-            contentPadding = PaddingValues(top = if (lyrics.synced) maxHeight * .25f else maxHeight * .08f,
-                bottom = maxHeight * if (lyrics.synced) .65f else .1f)) {
-            itemsIndexed(lyrics.lines) { index, line ->
-                val emphasis by animateFloatAsState(if (active == index || !lyrics.synced) 1f else .48f,
-                    tween(390), label = "Verse focus")
-                Text(line.text.ifBlank { "♪" }, Modifier.fillMaxWidth()
-                    .clickable(enabled = line.timeMs != null) { line.timeMs?.let(player::seekTo) }
-                    .padding(vertical = 9.dp).graphicsLayer {
-                        alpha = emphasis
-                        scaleX = .93f + emphasis * .07f
-                        scaleY = scaleX
-                        transformOrigin = TransformOrigin(0f, .5f)
-                    }, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 34.sp)
             }
         }
     }

@@ -3,6 +3,7 @@ package com.auvra.app.di
 import android.content.Context
 import androidx.room.Room
 import com.auvra.app.data.api.SaavnApi
+import com.auvra.app.data.api.SaavnApiImpl
 import com.auvra.app.data.local.AppDatabase
 import com.auvra.app.data.local.DownloadedSongDao
 import com.squareup.moshi.Moshi
@@ -93,9 +94,7 @@ object AppModule {
     }
 
     @Provides
-    @Singleton
-    fun provideSaavnApi(okHttpClient: OkHttpClient, moshi: Moshi): SaavnApi = 
-        com.auvra.app.data.api.SaavnApiImpl(okHttpClient, moshi)
+    fun provideSaavnApi(api: SaavnApiImpl): SaavnApi = api
 
     @Provides
     @Singleton

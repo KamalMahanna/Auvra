@@ -1,358 +1,115 @@
 package com.auvra.app.data.repository
 
-import android.util.Log
 import com.auvra.app.data.api.SaavnApi
 import com.auvra.app.data.model.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.util.Collections
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class MusicRepository @Inject constructor(
-    private val api: SaavnApi
-) {
-    private suspend fun <T> runWithRetry(
-        maxRetries: Int = 5,
-        delayMs: Long = 1000L,
-        block: suspend () -> T
-    ): T {
-        var lastException: Exception? = null
-        for (attempt in 1..maxRetries) {
-            try {
-                return block()
-            } catch (e: Exception) {
-                lastException = e
-                Log.w(TAG, "Network attempt $attempt/$maxRetries failed: ${e.message}. Retrying in ${delayMs}ms...")
-                if (attempt < maxRetries) {
-                    delay(delayMs)
-                }
-            }
-        }
-        throw lastException ?: Exception("Unknown error during retry execution")
-    }
+class MusicRepository @Inject constructor(private val api: SaavnApi) {
+    private val songCache = cache<Song>()
+    private val suggestionCache = cache<List<Song>>()
+    private val searchCache = cache<List<*>>()
+    private val playlistCache = cache<Playlist>()
+    private val albumCache = cache<Album>()
+    private val artistCache = cache<ArtistDetail>()
 
-    private val songCache = java.util.Collections.synchronizedMap(
-        object : java.util.LinkedHashMap<String, Song>(50, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Song>?): Boolean = size > 50
-        }
-    )
-
-    private val suggestionCache = java.util.Collections.synchronizedMap(
-        object : java.util.LinkedHashMap<String, List<Song>>(50, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Song>>?): Boolean = size > 50
-        }
-    )
-
-    private val searchCache = java.util.Collections.synchronizedMap(
-        object : java.util.LinkedHashMap<String, Any>(50, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?): Boolean = size > 50
-        }
-    )
-
-    private val playlistCache = java.util.Collections.synchronizedMap(
-        object : java.util.LinkedHashMap<String, Playlist>(50, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Playlist>?): Boolean = size > 50
-        }
-    )
-
-    private val albumCache = java.util.Collections.synchronizedMap(
-        object : java.util.LinkedHashMap<String, Album>(50, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Album>?): Boolean = size > 50
-        }
-    )
-
-    private val artistCache = java.util.Collections.synchronizedMap(
-        object : java.util.LinkedHashMap<String, ArtistDetail>(50, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtistDetail>?): Boolean = size > 50
-        }
-    )
+    private data class Modules(val sections: List<ModuleSection>, val timestamp: Long)
 
     @Volatile
-    private var cachedModules: List<ModuleSection>? = null
-    @Volatile
-    private var modulesTimestamp: Long = 0L
+    private var modules: Modules? = null
 
     fun getCachedPlaylist(id: String): Playlist? = playlistCache[id]
     fun getCachedAlbum(id: String): Album? = albumCache[id]
     fun getCachedArtist(id: String): ArtistDetail? = artistCache[id]
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> getCachedSearchResult(key: String): T? = searchCache[key] as? T
-    fun getCachedModules(): List<ModuleSection>? {
-        val current = cachedModules
-        return if (current != null && (System.currentTimeMillis() - modulesTimestamp < 30 * 60 * 1000L)) {
-            current
-        } else null
+    fun getCachedModules(): List<ModuleSection>? =
+        modules?.takeIf { System.currentTimeMillis() - it.timestamp < 30 * 60 * 1000L }?.sections
+
+    suspend fun searchSongs(query: String) =
+        search(query, "Search failed", api::searchSongs, Song::clean)
+
+    suspend fun searchArtists(query: String) =
+        search(query, "Artist search failed", api::searchArtists, SearchArtist::clean)
+
+    suspend fun searchAlbums(query: String) =
+        search(query, "Album search failed", api::searchAlbums, Album::clean)
+
+    suspend fun searchPlaylists(query: String) =
+        search(query, "Playlist search failed", api::searchPlaylists, Playlist::clean)
+
+    private suspend inline fun <reified T : Any> search(
+        query: String,
+        error: String,
+        crossinline request: suspend (String) -> ApiResponse<List<T>>,
+        crossinline clean: (T) -> T
+    ): Result<List<T>> {
+        // Each result type owns a namespace within the shared 50-entry search cache.
+        val key = "${T::class.java.name}:$query"
+        @Suppress("UNCHECKED_CAST")
+        val cached = searchCache[key] as List<T>?
+        if (cached != null) return Result.success(cached)
+        return fetch(error, { request(query) }) { rows -> rows.map { clean(it) } }
+            .onSuccess { searchCache[key] = it }
     }
 
-    suspend fun searchSongs(query: String, page: Int = 0, limit: Int = 50, forceRefresh: Boolean = false): Result<SearchSongResult> = withContext(Dispatchers.IO) {
-        val key = "songs_${query}_${page}_$limit"
-        if (!forceRefresh) {
-            val cached: SearchSongResult? = getCachedSearchResult(key)
-            if (cached != null) {
-                Log.d(TAG, "searchSongs cache hit for '$query'")
-                return@withContext Result.success(cached)
-            }
+    suspend fun getSongById(id: String) =
+        cached(songCache, id, "Song not found", api::getSongById) { it.firstOrNull()?.clean() }
+
+    suspend fun getSongSuggestions(songId: String) =
+        cached(suggestionCache, songId, "No suggestions found", { api.getSongSuggestions(it) }) { songs ->
+            songs.map(Song::clean)
         }
-        Log.d(TAG, "searchSongs(query='$query', page=$page, limit=$limit)")
+
+    suspend fun getArtistById(id: String) =
+        cached(artistCache, id, "Artist not found", api::getArtistById, ArtistDetail::clean)
+
+    suspend fun getAlbumById(id: String) =
+        cached(albumCache, id, "Album not found", api::getAlbumById, Album::clean)
+
+    suspend fun getPlaylistById(id: String) =
+        cached(playlistCache, id, "Playlist not found", api::getPlaylistById, Playlist::clean)
+
+    suspend fun getModules(): Result<List<ModuleSection>> {
+        getCachedModules()?.let { return Result.success(it) }
+        return fetch("Failed to load modules", api::getModules) { it.map(ModuleSection::clean) }
+            .onSuccess { modules = Modules(it, System.currentTimeMillis()) }
+    }
+
+    private suspend fun <T : Any, R : Any> cached(
+        cache: MutableMap<String, R>,
+        id: String,
+        error: String,
+        request: suspend (String) -> ApiResponse<T>,
+        clean: (T) -> R?
+    ): Result<R> {
+        cache[id]?.let { return Result.success(it) }
+        return fetch(error, { request(id) }, clean).onSuccess { cache[id] = it }
+    }
+
+    // SaavnApiImpl retries the HTTP request before returning an unsuccessful response.
+    private suspend fun <T : Any, R : Any> fetch(
+        error: String,
+        request: suspend () -> ApiResponse<T>,
+        clean: (T) -> R?
+    ): Result<R> = withContext(Dispatchers.IO) {
         try {
-            val response = runWithRetry { api.searchSongs(query, page, limit) }
-            if (response.success && response.data != null) {
-                val cleanData = response.data.clean()
-                searchCache[key] = cleanData
-                Log.d(TAG, "searchSongs success: found ${cleanData.results.size} songs")
-                Result.success(cleanData)
-            } else {
-                Log.e(TAG, "searchSongs failed: success=${response.success}, data is null: ${response.data == null}")
-                Result.failure(Exception("Search failed"))
-            }
+            val response = request()
+            val value = if (response.success) response.data?.let(clean) else null
+            if (value == null) Result.failure(Exception(error)) else Result.success(value)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(TAG, "searchSongs error: ${e.message}", e)
             Result.failure(e)
         }
     }
 
-    suspend fun searchArtists(query: String, page: Int = 0, limit: Int = 50, forceRefresh: Boolean = false): Result<SearchArtistResult> = withContext(Dispatchers.IO) {
-        val key = "artists_${query}_${page}_$limit"
-        if (!forceRefresh) {
-            val cached: SearchArtistResult? = getCachedSearchResult(key)
-            if (cached != null) {
-                Log.d(TAG, "searchArtists cache hit for '$query'")
-                return@withContext Result.success(cached)
-            }
+    private fun <T> cache(): MutableMap<String, T> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, T>(50, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, T>?): Boolean = size > 50
         }
-        Log.d(TAG, "searchArtists(query='$query', page=$page, limit=$limit)")
-        try {
-            val response = runWithRetry { api.searchArtists(query, page, limit) }
-            if (response.success && response.data != null) {
-                val cleanData = response.data.clean()
-                searchCache[key] = cleanData
-                Log.d(TAG, "searchArtists success: found ${cleanData.results.size} artists")
-                Result.success(cleanData)
-            } else {
-                Log.e(TAG, "searchArtists failed: success=${response.success}, data is null: ${response.data == null}")
-                Result.failure(Exception("Artist search failed"))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "searchArtists error: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun searchAlbums(query: String, page: Int = 0, limit: Int = 50, forceRefresh: Boolean = false): Result<SearchAlbumResult> = withContext(Dispatchers.IO) {
-        val key = "albums_${query}_${page}_$limit"
-        if (!forceRefresh) {
-            val cached: SearchAlbumResult? = getCachedSearchResult(key)
-            if (cached != null) {
-                Log.d(TAG, "searchAlbums cache hit for '$query'")
-                return@withContext Result.success(cached)
-            }
-        }
-        Log.d(TAG, "searchAlbums(query='$query', page=$page, limit=$limit)")
-        try {
-            val response = runWithRetry { api.searchAlbums(query, page, limit) }
-            if (response.success && response.data != null) {
-                val cleanData = response.data.clean()
-                searchCache[key] = cleanData
-                Log.d(TAG, "searchAlbums success: found ${cleanData.results.size} albums")
-                Result.success(cleanData)
-            } else {
-                Log.e(TAG, "searchAlbums failed: success=${response.success}, data is null: ${response.data == null}")
-                Result.failure(Exception("Album search failed"))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "searchAlbums error: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun searchPlaylists(query: String, page: Int = 0, limit: Int = 50, forceRefresh: Boolean = false): Result<SearchPlaylistResult> = withContext(Dispatchers.IO) {
-        val key = "playlists_${query}_${page}_$limit"
-        if (!forceRefresh) {
-            val cached: SearchPlaylistResult? = getCachedSearchResult(key)
-            if (cached != null) {
-                Log.d(TAG, "searchPlaylists cache hit for '$query'")
-                return@withContext Result.success(cached)
-            }
-        }
-        Log.d(TAG, "searchPlaylists(query='$query', page=$page, limit=$limit)")
-        try {
-            val response = runWithRetry { api.searchPlaylists(query, page, limit) }
-            if (response.success && response.data != null) {
-                val cleanData = response.data.clean()
-                searchCache[key] = cleanData
-                Log.d(TAG, "searchPlaylists success: found ${cleanData.results.size} playlists")
-                Result.success(cleanData)
-            } else {
-                Log.e(TAG, "searchPlaylists failed: success=${response.success}, data is null: ${response.data == null}")
-                Result.failure(Exception("Playlist search failed"))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "searchPlaylists error: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-
-    suspend fun getSongById(id: String, forceRefresh: Boolean = false): Result<Song> = withContext(Dispatchers.IO) {
-        if (!forceRefresh) {
-            val cached = songCache[id]
-            if (cached != null) {
-                Log.d(TAG, "getSongById cache hit for '${cached.name}'")
-                return@withContext Result.success(cached)
-            }
-        }
-        Log.d(TAG, "getSongById(id='$id')")
-        try {
-            val response = runWithRetry { api.getSongById(id) }
-            if (response.success && response.data != null && response.data.isNotEmpty()) {
-                val cleanSong = response.data.first().clean()
-                songCache[id] = cleanSong
-                Log.d(TAG, "getSongById success: loaded song name='${cleanSong.name}'")
-                Result.success(cleanSong)
-            } else {
-                Log.e(TAG, "getSongById failed: success=${response.success}, empty/null data: ${response.data.isNullOrEmpty()}")
-                Result.failure(Exception("Song not found"))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "getSongById error: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun getSongSuggestions(songId: String, limit: Int = 20, forceRefresh: Boolean = false): Result<List<Song>> = withContext(Dispatchers.IO) {
-        if (!forceRefresh) {
-            val cached = suggestionCache[songId]
-            if (cached != null) {
-                Log.d(TAG, "getSongSuggestions cache hit for '$songId'")
-                return@withContext Result.success(cached)
-            }
-        }
-        Log.d(TAG, "getSongSuggestions(songId='$songId', limit=$limit)")
-        try {
-            val response = runWithRetry { api.getSongSuggestions(songId, limit) }
-            if (response.success && response.data != null) {
-                val cleanSongs = response.data.map { it.clean() }
-                suggestionCache[songId] = cleanSongs
-                Log.d(TAG, "getSongSuggestions success: loaded ${cleanSongs.size} suggestions")
-                Result.success(cleanSongs)
-            } else {
-                Log.e(TAG, "getSongSuggestions failed: success=${response.success}, data is null: ${response.data == null}")
-                Result.failure(Exception("No suggestions found"))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "getSongSuggestions error: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun getArtistById(id: String, forceRefresh: Boolean = false): Result<ArtistDetail> = withContext(Dispatchers.IO) {
-        if (!forceRefresh) {
-            val cached = artistCache[id]
-            if (cached != null) {
-                Log.d(TAG, "getArtistById cache hit for '${cached.name}'")
-                return@withContext Result.success(cached)
-            }
-        }
-        Log.d(TAG, "getArtistById(id='$id')")
-        try {
-            val response = runWithRetry { api.getArtistById(id) }
-            if (response.success && response.data != null) {
-                val cleanData = response.data.clean()
-                artistCache[id] = cleanData
-                Log.d(TAG, "getArtistById success: loaded artist='${cleanData.name}'")
-                Result.success(cleanData)
-            } else {
-                Log.e(TAG, "getArtistById failed: success=${response.success}, data is null: ${response.data == null}")
-                Result.failure(Exception("Artist not found"))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "getArtistById error: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun getAlbumById(id: String, forceRefresh: Boolean = false): Result<Album> = withContext(Dispatchers.IO) {
-        if (!forceRefresh) {
-            val cached = albumCache[id]
-            if (cached != null) {
-                Log.d(TAG, "getAlbumById cache hit for '${cached.name}'")
-                return@withContext Result.success(cached)
-            }
-        }
-        Log.d(TAG, "getAlbumById(id='$id')")
-        try {
-            val response = runWithRetry { api.getAlbumById(id) }
-            if (response.success && response.data != null) {
-                val cleanData = response.data.clean()
-                albumCache[id] = cleanData
-                Log.d(TAG, "getAlbumById success: loaded album='${cleanData.name}'")
-                Result.success(cleanData)
-            } else {
-                Log.e(TAG, "getAlbumById failed: success=${response.success}, data is null: ${response.data == null}")
-                Result.failure(Exception("Album not found"))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "getAlbumById error: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun getPlaylistById(id: String, limit: Int = 1000, forceRefresh: Boolean = false): Result<Playlist> = withContext(Dispatchers.IO) {
-        if (!forceRefresh) {
-            val cached = playlistCache[id]
-            if (cached != null) {
-                Log.d(TAG, "getPlaylistById cache hit for '${cached.name}'")
-                return@withContext Result.success(cached)
-            }
-        }
-        Log.d(TAG, "getPlaylistById(id='$id', limit=$limit)")
-        try {
-            val response = runWithRetry { api.getPlaylistById(id, limit = limit) }
-            if (response.success && response.data != null) {
-                val cleanData = response.data.clean()
-                playlistCache[id] = cleanData
-                Log.d(TAG, "getPlaylistById success: loaded playlist='${cleanData.name}', songs=${cleanData.songs?.size ?: 0}")
-                Result.success(cleanData)
-            } else {
-                Log.e(TAG, "getPlaylistById failed: success=${response.success}, data is null: ${response.data == null}")
-                Result.failure(Exception("Playlist not found"))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "getPlaylistById error: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun getModules(forceRefresh: Boolean = false): Result<List<ModuleSection>> = withContext(Dispatchers.IO) {
-        if (!forceRefresh) {
-            val cached = getCachedModules()
-            if (cached != null) {
-                Log.d(TAG, "getModules cache hit: returning ${cached.size} cached sections")
-                return@withContext Result.success(cached)
-            }
-        }
-        Log.d(TAG, "getModules()")
-        try {
-            val response = runWithRetry { api.getModules() }
-            if (response.success && response.data != null) {
-                val cleanSections = response.data.map { it.clean() }
-                cachedModules = cleanSections
-                modulesTimestamp = System.currentTimeMillis()
-                Log.d(TAG, "getModules success: loaded ${cleanSections.size} sections")
-                Result.success(cleanSections)
-            } else {
-                Log.e(TAG, "getModules failed: success=${response.success}, data is null: ${response.data == null}")
-                Result.failure(Exception("Failed to load modules"))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "getModules error: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-    companion object {
-        private const val TAG = "MusicRepository"
-    }
+    )
 }

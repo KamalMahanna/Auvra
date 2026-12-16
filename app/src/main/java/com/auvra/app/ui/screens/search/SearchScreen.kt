@@ -133,11 +133,7 @@ fun SearchScreen(
             }
         }
     }
-    CollectionSheet(state.selectedPlaylist, state.selectedAlbum, state.selectedArtistDetail, player, {
-        viewModel.clearSelectedAlbum()
-        viewModel.clearSelectedArtist()
-        viewModel.clearSelectedPlaylist()
-    }, onPlaySong)
+    CollectionSheet(state.selectedPlaylist, state.selectedAlbum, state.selectedArtistDetail, player, viewModel::clearSelection, onPlaySong)
 }
 
 @Composable

@@ -2,6 +2,7 @@ package com.auvra.app.ui.screens.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.auvra.app.data.model.Lyrics
 import com.auvra.app.data.model.Song
 import com.auvra.app.data.repository.LyricsRepository
 import com.auvra.app.data.repository.DownloadRepository
@@ -28,7 +29,7 @@ class PlayerViewModel @Inject constructor(
     private val downloadRepository: DownloadRepository,
     private val queueManager: QueueManager,
     private val lyricsRepository: LyricsRepository,
-    private val networkMonitor: NetworkMonitor
+    networkMonitor: NetworkMonitor
 ) : ViewModel() {
 
     val isOnline = networkMonitor.isOnline
@@ -91,7 +92,10 @@ class PlayerViewModel @Inject constructor(
             initialValue = false
         )
 
-    suspend fun loadLyrics(song: Song) = lyricsRepository.load(song)
+    suspend fun loadLyrics(song: Song, onLineSynced: (Lyrics) -> Unit) = lyricsRepository.load(song, onLineSynced)
+
+    // Read on the UI frame clock only while drawing a word-timed lyric.
+    fun lyricPositionMs(): Long = musicPlayerManager.getPlayer().currentPosition.coerceAtLeast(0)
 
     fun playSongFromList(songs: List<Song>, index: Int) {
         musicPlayerManager.playSongFromQueue(songs, index)

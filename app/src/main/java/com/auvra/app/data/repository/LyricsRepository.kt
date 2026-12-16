@@ -1,11 +1,20 @@
 package com.auvra.app.data.repository
 
 import com.auvra.app.data.model.LyricLine
+import com.auvra.app.data.model.LyricPart
 import com.auvra.app.data.model.Lyrics
 import com.auvra.app.data.model.Song
+import com.auvra.app.data.model.timedLyricLine
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -22,13 +31,6 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Headers
 import retrofit2.http.Query
-import java.io.IOException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
-import javax.inject.Inject
-import javax.inject.Singleton
-import kotlin.coroutines.resume
-import kotlin.math.abs
 
 @JsonClass(generateAdapter = true)
 internal data class TrackLyrics(
@@ -72,11 +74,12 @@ internal data class LyricsPlusResponse(val lyrics: List<LyricsPlusLine>? = null)
 internal data class LyricsPlusLine(
     val time: Long? = null,
     val text: String? = null,
-    val syllabus: List<LyricsPlusSyllable>? = null
+    val syllabus: List<LyricsPlusSyllable>? = null,
+    val duration: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
-internal data class LyricsPlusSyllable(val time: Long? = null, val text: String? = null)
+internal data class LyricsPlusSyllable(val time: Long? = null, val text: String? = null, val duration: Long? = null)
 
 @JsonClass(generateAdapter = true)
 internal data class UnisonResponse(val success: Boolean? = null, val data: UnisonEntry? = null)
@@ -164,19 +167,26 @@ class LyricsRepository @Inject constructor(client: OkHttpClient, private val mos
 
     private val lastLyricsPlusMirror = AtomicReference<String?>(null)
 
-    suspend fun load(song: Song): Lyrics = withContext(Dispatchers.IO) {
+    suspend fun load(song: Song, onLineSynced: ((Lyrics) -> Unit)? = null): Lyrics = withContext(Dispatchers.IO) {
         val title = cleanLyricsTitle(song.name)
         val artist = song.primaryArtistNames
         val duration = song.duration?.takeIf { it > 0 }
         val album = song.album.name?.takeIf { it.isNotBlank() }
 
+        var lineFallback: Lyrics? = null
         var plainFallback: Lyrics? = null
         var isrc: String? = null
 
         fun recordOrWin(candidate: Lyrics?): Lyrics? {
             if (candidate == null || candidate.lines.isEmpty() || isInstrumentalNotice(candidate)) return null
-            if (candidate.synced) return candidate
-            if (plainFallback == null) plainFallback = candidate
+            if (candidate.synced) {
+                if (onLineSynced == null || candidate.lines.any { it.spans.isNotEmpty() }) return candidate
+                // Make the first usable result available while checking for finer timing.
+                if (lineFallback == null) {
+                    lineFallback = candidate
+                    onLineSynced(candidate)
+                }
+            } else if (plainFallback == null) plainFallback = candidate
             return null
         }
 
@@ -189,13 +199,17 @@ class LyricsRepository @Inject constructor(client: OkHttpClient, private val mos
 
             recordOrWin(optional { fetchBetterLyrics(BETTER_LYRICS_URL, title, artist, duration, album) })?.let { return@withContext it }
 
-            val lrcHit = optional { api.search(title).match(song) }
-            recordOrWin(Lyrics.parse(lrcHit?.syncedLyrics, lrcHit?.plainLyrics))?.let { return@withContext it }
+            if (lineFallback == null) {
+                val lrcHit = optional { api.search(title).match(song) }
+                recordOrWin(Lyrics.parse(lrcHit?.syncedLyrics, lrcHit?.plainLyrics))?.let { return@withContext it }
+            }
 
             recordOrWin(optional { fetchBetterLyrics(BETTER_LYRICS_PORTATO_URL, title, artist, duration, album) })?.let { return@withContext it }
             recordOrWin(optional { fetchLyricsPlus(title, artist, duration, album, isrc) })?.let { return@withContext it }
             recordOrWin(optional { fetchUnison(title, artist, duration, album) })?.let { return@withContext it }
-            recordOrWin(optional { fetchKuGou(title, artist, duration, album) })?.let { return@withContext it }
+            lineFallback?.let { return@withContext it }
+            val kugou = optional { fetchKuGou(title, artist, duration, album) }
+            if (kugou != null) return@withContext kugou
         }
 
         if (song.hasLyrics) {
@@ -293,14 +307,14 @@ class LyricsRepository @Inject constructor(client: OkHttpClient, private val mos
             val response = decodeJson<LyricsPlusResponse>(get(url)) ?: continue
             val lines = response.lyrics.orEmpty().mapNotNull { line ->
                 val start = line.time ?: return@mapNotNull null
-                val syllabus = line.syllabus.orEmpty()
-                if (syllabus.isNotEmpty()) {
-                    val joined = syllabus.mapNotNull { it.text }.joinToString("").trim()
-                    val firstTime = syllabus.mapNotNull { it.time }.minOrNull()
-                    if (joined.isNotEmpty()) LyricLine(firstTime?.let { minOf(start, it) } ?: start, joined) else null
-                } else {
-                    line.text?.trim()?.takeIf { it.isNotEmpty() }?.let { LyricLine(start, it) }
+                val parts = line.syllabus.orEmpty().map { syllable ->
+                    val end = syllable.time?.let { time -> syllable.duration?.let { time + it } }
+                    LyricPart(syllable.text.orEmpty(), syllable.time, end)
                 }
+                val first = parts.mapNotNull { it.startMs }.minOrNull() ?: start
+                timedLyricLine(minOf(start, first), parts, line.duration?.let { start + it })
+                    .takeIf { it.text.isNotBlank() }
+                    ?: line.text?.trim()?.takeIf { it.isNotEmpty() }?.let { LyricLine(start, it) }
             }.sortedBy { it.timeMs }
             if (lines.isNotEmpty()) {
                 lastLyricsPlusMirror.set(host)

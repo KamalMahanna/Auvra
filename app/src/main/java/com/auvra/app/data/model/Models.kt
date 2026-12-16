@@ -6,7 +6,6 @@ import androidx.room.PrimaryKey
 import com.squareup.moshi.JsonClass
 
 @Immutable
-@JsonClass(generateAdapter = true)
 data class ApiResponse<T>(
     val success: Boolean,
     val data: T?
@@ -92,86 +91,33 @@ data class Song(
 }
 
 @Immutable
-@JsonClass(generateAdapter = true)
-data class SearchSongResult(
-    val total: Int = 0,
-    val start: Int = 0,
-    val results: List<Song> = emptyList()
-)
-
-@Immutable
-@JsonClass(generateAdapter = true)
-data class SearchArtistResult(
-    val total: Int = 0,
-    val start: Int = 0,
-    val results: List<SearchArtist> = emptyList()
-)
-
-@Immutable
-@JsonClass(generateAdapter = true)
-data class SearchAlbumResult(
-    val total: Int = 0,
-    val start: Int = 0,
-    val results: List<Album> = emptyList()
-)
-
-@Immutable
-@JsonClass(generateAdapter = true)
-data class SearchPlaylistResult(
-    val total: Int = 0,
-    val start: Int = 0,
-    val results: List<Playlist> = emptyList()
-)
-
-@Immutable
-@JsonClass(generateAdapter = true)
 data class SearchArtist(
     val id: String = "",
     val name: String = "",
-    val role: String = "",
-    val type: String = "",
-    val image: List<DownloadLink> = emptyList(),
-    val url: String = ""
+    val image: List<DownloadLink> = emptyList()
 ) {
     val highQualityImageUrl: String?
         get() = image.lastOrNull()?.url
 }
 
 @Immutable
-@JsonClass(generateAdapter = true)
 data class ArtistDetail(
     val id: String = "",
     val name: String = "",
-    val url: String = "",
-    val type: String = "",
     val image: List<DownloadLink> = emptyList(),
     val followerCount: Int? = null,
-    val fanCount: Int? = null,
-    val isVerified: Boolean? = false,
-    val dominantLanguage: String? = null,
-    val dominantType: String? = null,
-    val topSongs: List<Song>? = null,
-    val topAlbums: List<Album>? = null,
-    val singles: List<Song>? = null
+    val topSongs: List<Song>? = null
 ) {
     val highQualityImageUrl: String?
         get() = image.lastOrNull()?.url
 }
 
 @Immutable
-@JsonClass(generateAdapter = true)
 data class Album(
     val id: String = "",
     val name: String = "",
     val description: String? = null,
     val year: Int? = null,
-    val type: String = "",
-    val playCount: Int? = null,
-    val language: String = "",
-    val explicitContent: Boolean = false,
-    val songCount: Int? = null,
-    val url: String = "",
-    val artists: SongArtists? = null,
     val image: List<DownloadLink> = emptyList(),
     val songs: List<Song>? = null
 ) {
@@ -180,18 +126,11 @@ data class Album(
 }
 
 @Immutable
-@JsonClass(generateAdapter = true)
 data class Playlist(
     val id: String = "",
     val name: String = "",
     val description: String? = null,
-    val year: Int? = null,
-    val type: String = "",
-    val playCount: Int? = null,
-    val language: String = "",
-    val explicitContent: Boolean = false,
     val songCount: Int? = null,
-    val url: String = "",
     val image: List<DownloadLink> = emptyList(),
     val songs: List<Song>? = null
 ) {
@@ -200,25 +139,20 @@ data class Playlist(
 }
 
 @Immutable
-@JsonClass(generateAdapter = true)
 data class ModuleItem(
     val id: String = "",
     val name: String = "",
     val subtitle: String? = null,
     val type: String = "",
-    val image: List<DownloadLink> = emptyList(),
-    val url: String? = null,
-    val explicitContent: Boolean = false
+    val image: List<DownloadLink> = emptyList()
 ) {
     val highQualityImageUrl: String?
         get() = image.lastOrNull()?.url
 }
 
 @Immutable
-@JsonClass(generateAdapter = true)
 data class ModuleSection(
     val title: String = "",
-    val subtitle: String? = null,
     val source: String? = null,
     val position: Int = 0,
     val data: List<ModuleItem> = emptyList()
@@ -298,39 +232,13 @@ fun Playlist.clean(): Playlist {
 fun ArtistDetail.clean(): ArtistDetail {
     return this.copy(
         name = name.unescapeHtml(),
-        topSongs = topSongs?.map { it.clean() },
-        topAlbums = topAlbums?.map { it.clean() },
-        singles = singles?.map { it.clean() }
-    )
-}
-
-fun SearchSongResult.clean(): SearchSongResult {
-    return this.copy(
-        results = results.map { it.clean() }
+        topSongs = topSongs?.map { it.clean() }
     )
 }
 
 fun SearchArtist.clean(): SearchArtist {
     return this.copy(
         name = name.unescapeHtml()
-    )
-}
-
-fun SearchArtistResult.clean(): SearchArtistResult {
-    return this.copy(
-        results = results.map { it.clean() }
-    )
-}
-
-fun SearchAlbumResult.clean(): SearchAlbumResult {
-    return this.copy(
-        results = results.map { it.clean() }
-    )
-}
-
-fun SearchPlaylistResult.clean(): SearchPlaylistResult {
-    return this.copy(
-        results = results.map { it.clean() }
     )
 }
 
@@ -344,7 +252,6 @@ fun ModuleItem.clean(): ModuleItem {
 fun ModuleSection.clean(): ModuleSection {
     return this.copy(
         title = title.unescapeHtml(),
-        subtitle = subtitle?.unescapeHtml(),
         data = data.map { it.clean() }
     )
 }

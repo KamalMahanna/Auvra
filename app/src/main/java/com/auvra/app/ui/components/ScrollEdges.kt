@@ -68,7 +68,7 @@ private fun smootherStep(t: Float): Float {
     return x * x * x * (10f + x * (6f * x - 15f))
 }
 
-private fun Modifier.softEdges(
+internal fun Modifier.softEdges(
     horizontal: Boolean,
     width: Dp,
     blur: Boolean,

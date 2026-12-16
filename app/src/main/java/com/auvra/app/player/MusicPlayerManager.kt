@@ -292,7 +292,11 @@ class MusicPlayerManager @Inject constructor(
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         Log.d(TAG, "onIsPlayingChanged: isPlaying=$isPlaying")
-                        _playbackState.value = _playbackState.value.copy(isPlaying = isPlaying)
+                        // A pause can fall between progress updates. Keep lyrics at the actual playhead.
+                        _playbackState.value = _playbackState.value.copy(
+                            isPlaying = isPlaying,
+                            currentPosition = exo.currentPosition.coerceAtLeast(0)
+                        )
                         if (isPlaying) {
                             if (exo.volume < 1f) {
                                 exo.volume = 1f

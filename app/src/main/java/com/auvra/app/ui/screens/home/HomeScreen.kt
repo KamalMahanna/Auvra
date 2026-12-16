@@ -76,10 +76,6 @@ fun HomeScreen(
     }
     CollectionSheet(
         state.selectedPlaylist, state.selectedAlbum, state.selectedArtistDetail, player,
-        onDismiss = {
-            viewModel.clearSelectedPlaylist()
-            viewModel.clearSelectedAlbum()
-            viewModel.clearSelectedArtist()
-        }, onPlaySong = onPlaySong
+        onDismiss = viewModel::clearSelection, onPlaySong = onPlaySong
     )
 }

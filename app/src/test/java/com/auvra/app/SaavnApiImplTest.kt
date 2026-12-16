@@ -24,7 +24,7 @@ class SaavnApiImplTest {
         val api = SaavnApiImpl(okHttpClient, moshi)
 
         // Fetch a known playlist (Cheer For India - Hindi)
-        val response = api.getPlaylistById("946457594", 0, 50)
+        val response = api.getPlaylistById("946457594")
 
         assertTrue("API call should be successful", response.success)
         val playlist = response.data

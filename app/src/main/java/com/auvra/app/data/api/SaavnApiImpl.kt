@@ -3,7 +3,6 @@
 package com.auvra.app.data.api
 
 import android.annotation.SuppressLint
-import okio.ByteString.Companion.decodeBase64
 import com.auvra.app.data.model.*
 import com.auvra.app.utils.SongDeduplicator
 import com.squareup.moshi.Moshi
@@ -12,7 +11,7 @@ import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.util.Calendar
+import okio.ByteString.Companion.decodeBase64
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
@@ -62,7 +61,7 @@ class SaavnApiImpl @Inject constructor(
         "21" to StationInfo("Ghazal", "hindi", "Ghazal")
     )
 
-    data class StationInfo(val name: String, val language: String, val title: String)
+    private data class StationInfo(val name: String, val language: String, val title: String)
 
     private suspend fun useFetch(
         endpoint: String,
@@ -170,11 +169,11 @@ class SaavnApiImpl @Inject constructor(
         val language = map["language"] as? String ?: ""
         val permaUrl = map["perma_url"] as? String ?: ""
         val image = map["image"] as? String ?: ""
-        val playCount = (map["play_count"] as? String)?.toIntOrNull() ?: (map["play_count"] as? Number)?.toInt()
+        val playCount = map.number("play_count")
 
         val moreInfo = map["more_info"] as? Map<String, Any?>
         val releaseDate = moreInfo?.get("release_date") as? String
-        val duration = (moreInfo?.get("duration") as? String)?.toIntOrNull() ?: (moreInfo?.get("duration") as? Number)?.toInt()
+        val duration = moreInfo?.number("duration")
         val label = moreInfo?.get("label") as? String
         val explicitContent = map["explicit_content"] == "1"
         val hasLyrics = moreInfo?.get("has_lyrics") == "true"
@@ -238,251 +237,85 @@ class SaavnApiImpl @Inject constructor(
         return list?.mapNotNull { parseArtistMap(it) } ?: emptyList()
     }
 
-    private fun parseSearchArtist(map: Map<String, Any?>?): SearchArtist? {
-        if (map == null) return null
-        val id = map["id"] as? String ?: map["artistId"] as? String ?: ""
-        val name = map["name"] as? String ?: ""
-        val role = map["role"] as? String ?: ""
-        val type = map["type"] as? String ?: "artist"
-        val image = map["image"] as? String ?: map["image_url"] as? String ?: ""
-        val url = map["perma_url"] as? String ?: ""
-        return SearchArtist(
-            id = id,
-            name = name,
-            role = role,
-            type = type,
-            image = createImageLinks(image),
-            url = url
-        )
+    private fun parseSearchArtist(map: Map<String, Any?>) = SearchArtist(
+        id = map["id"] as? String ?: map["artistId"] as? String ?: "",
+        name = map["name"] as? String ?: "",
+        image = createImageLinks(map["image"] as? String ?: map["image_url"] as? String)
+    )
+
+    private fun Map<String, Any?>.number(key: String): Int? = when (val value = get(key)) {
+        is Number -> value.toInt()
+        is String -> value.toIntOrNull()
+        else -> null
     }
 
-    private fun parseAlbum(map: Map<String, Any?>?): Album? {
-        if (map == null) return null
-        val id = map["id"] as? String ?: map["albumid"] as? String ?: ""
-        val name = map["title"] as? String ?: map["name"] as? String ?: ""
-        val description = map["header_desc"] as? String
-        val type = map["type"] as? String ?: "album"
-        val year = (map["year"] as? String)?.toIntOrNull() ?: (map["year"] as? Number)?.toInt()
-        val playCount = (map["play_count"] as? String)?.toIntOrNull() ?: (map["play_count"] as? Number)?.toInt()
-        val language = map["language"] as? String ?: ""
-        val explicitContent = map["explicit_content"] == "1"
-        val permaUrl = map["perma_url"] as? String ?: ""
+    private fun parseSongs(value: Any?): List<Song>? =
+        (value as? List<*>)?.filterIsInstance<Map<String, Any?>>()?.mapNotNull(::parseSong)
 
-        val moreInfo = map["more_info"] as? Map<String, Any?>
-        val songCount = (moreInfo?.get("song_count") as? String)?.toIntOrNull() ?: (moreInfo?.get("song_count") as? Number)?.toInt()
+    private fun parseAlbum(map: Map<String, Any?>) = Album(
+        id = map["id"] as? String ?: map["albumid"] as? String ?: "",
+        name = map["title"] as? String ?: map["name"] as? String ?: "",
+        description = map["header_desc"] as? String,
+        year = map.number("year"),
+        image = createImageLinks(map["image"] as? String),
+        songs = parseSongs(map["list"])
+    )
 
-        val artistMap = moreInfo?.get("artistMap") as? Map<String, Any?>
-        val primaryArtists = parseArtistMaps(artistMap?.get("primary_artists") as? List<Map<String, Any?>>)
-        val featuredArtists = parseArtistMaps(artistMap?.get("featured_artists") as? List<Map<String, Any?>>)
-        val allArtists = parseArtistMaps(artistMap?.get("artists") as? List<Map<String, Any?>>)
-        val artists = SongArtists(primary = primaryArtists, featured = featuredArtists, all = allArtists)
+    private fun parsePlaylist(map: Map<String, Any?>) = Playlist(
+        id = map["id"] as? String ?: map["listid"] as? String ?: "",
+        name = map["title"] as? String ?: map["name"] as? String ?: "",
+        description = map["header_desc"] as? String,
+        songCount = map.number("list_count"),
+        image = createImageLinks(map["image"] as? String),
+        songs = parseSongs(map["list"])
+    )
 
-        val image = map["image"] as? String ?: ""
-        val songsList = (map["list"] as? List<*>)?.filterIsInstance<Map<String, Any?>>()
-
-        return Album(
-            id = id,
-            name = name,
-            description = description,
-            year = year,
-            type = type,
-            playCount = playCount,
-            language = language,
-            explicitContent = explicitContent,
-            songCount = songCount,
-            url = permaUrl,
-            artists = artists,
-            image = createImageLinks(image),
-            songs = songsList?.mapNotNull { parseSong(it) }
-        )
-    }
-
-    private fun parsePlaylist(map: Map<String, Any?>?): Playlist? {
-        if (map == null) return null
-        val id = map["id"] as? String ?: map["listid"] as? String ?: ""
-        val name = map["title"] as? String ?: map["name"] as? String ?: ""
-        val description = map["header_desc"] as? String
-        val type = map["type"] as? String ?: "playlist"
-        val year = (map["year"] as? String)?.toIntOrNull() ?: (map["year"] as? Number)?.toInt()
-        val playCount = (map["play_count"] as? String)?.toIntOrNull() ?: (map["play_count"] as? Number)?.toInt()
-        val language = map["language"] as? String ?: ""
-        val explicitContent = map["explicit_content"] == "1"
-        val permaUrl = map["perma_url"] as? String ?: ""
-        val songCount = (map["list_count"] as? String)?.toIntOrNull() ?: (map["list_count"] as? Number)?.toInt()
-
-        val image = map["image"] as? String ?: ""
-        val songsList = (map["list"] as? List<*>)?.filterIsInstance<Map<String, Any?>>()
-
-        return Playlist(
-            id = id,
-            name = name,
-            description = description,
-            year = year,
-            type = type,
-            playCount = playCount,
-            language = language,
-            explicitContent = explicitContent,
-            songCount = songCount,
-            url = permaUrl,
-            image = createImageLinks(image),
-            songs = songsList?.mapNotNull { parseSong(it) }
-        )
-    }
-
-    private fun parseArtistDetail(map: Map<String, Any?>?): ArtistDetail? {
-        if (map == null) return null
-        val id = map["artistId"] as? String ?: map["id"] as? String ?: ""
-        val name = map["name"] as? String ?: ""
-        val permaUrl = (map["urls"] as? Map<*, *>)?.get("overview") as? String ?: map["perma_url"] as? String ?: ""
-        val type = map["type"] as? String ?: "artist"
-        val followerCount = (map["follower_count"] as? String)?.toIntOrNull() ?: (map["follower_count"] as? Number)?.toInt()
-        val fanCount = (map["fan_count"] as? String)?.toIntOrNull() ?: (map["fan_count"] as? Number)?.toInt()
-        val isVerified = map["isVerified"] as? Boolean
-
-        val dominantLanguage = map["dominantLanguage"] as? String
-        val dominantType = map["dominantType"] as? String
-
-        val circularImage = map["image"] as? String ?: ""
-
-        val rawTopSongs = map["topSongs"]
-        val topSongsList = when (rawTopSongs) {
-            is List<*> -> rawTopSongs.filterIsInstance<Map<String, Any?>>()
-            is Map<*, *> -> (rawTopSongs["songs"] as? List<*>)?.filterIsInstance<Map<String, Any?>>()
-            else -> null
-        }
-
-        val rawTopAlbums = map["topAlbums"]
-        val topAlbumsList = when (rawTopAlbums) {
-            is List<*> -> rawTopAlbums.filterIsInstance<Map<String, Any?>>()
-            is Map<*, *> -> (rawTopAlbums["albums"] as? List<*>)?.filterIsInstance<Map<String, Any?>>()
-            else -> null
-        }
-
-        val singlesList = (map["singles"] as? List<*>)?.filterIsInstance<Map<String, Any?>>()
-
+    private fun parseArtistDetail(map: Map<String, Any?>): ArtistDetail {
+        val topSongs = map["topSongs"]
         return ArtistDetail(
-            id = id,
-            name = name,
-            url = permaUrl,
-            type = type,
-            image = createImageLinks(circularImage),
-            followerCount = followerCount,
-            fanCount = fanCount,
-            isVerified = isVerified ?: false,
-            dominantLanguage = dominantLanguage,
-            dominantType = dominantType,
-            topSongs = topSongsList?.mapNotNull { parseSong(it) },
-            topAlbums = topAlbumsList?.mapNotNull { parseAlbum(it) },
-            singles = singlesList?.mapNotNull { parseSong(it) }
+            id = map["artistId"] as? String ?: map["id"] as? String ?: "",
+            name = map["name"] as? String ?: "",
+            image = createImageLinks(map["image"] as? String),
+            followerCount = map.number("follower_count"),
+            topSongs = parseSongs(if (topSongs is Map<*, *>) topSongs["songs"] else topSongs)
         )
     }
 
-    private fun parseModuleItem(map: Map<String, Any?>?): ModuleItem? {
-        if (map == null) return null
-        val id = map["id"] as? String ?: ""
-        val name = map["title"] as? String ?: map["name"] as? String ?: ""
-        val subtitle = map["subtitle"] as? String
-        val type = map["type"] as? String ?: ""
-        val image = map["image"] as? String ?: ""
-        val url = map["perma_url"] as? String
-        val explicitContent = map["explicit_content"] == "1"
-        return ModuleItem(
-            id = id,
-            name = name,
-            subtitle = subtitle,
-            type = type,
-            image = createImageLinks(image),
-            url = url,
-            explicitContent = explicitContent
-        )
-    }
+    private fun parseModuleItem(map: Map<String, Any?>) = ModuleItem(
+        id = map["id"] as? String ?: "",
+        name = map["title"] as? String ?: map["name"] as? String ?: "",
+        subtitle = map["subtitle"] as? String,
+        type = map["type"] as? String ?: "",
+        image = createImageLinks(map["image"] as? String)
+    )
 
+    override suspend fun searchSongs(query: String) = search("search.getResults", query, ::parseSong)
 
+    override suspend fun searchArtists(query: String) = search("search.getArtistResults", query, ::parseSearchArtist)
 
-    override suspend fun searchSongs(
+    override suspend fun searchAlbums(query: String) = search("search.getAlbumResults", query, ::parseAlbum)
+
+    override suspend fun searchPlaylists(query: String) = search("search.getPlaylistResults", query, ::parsePlaylist)
+
+    private suspend fun <T : Any> search(
+        endpoint: String,
         query: String,
-        page: Int,
-        limit: Int
-    ): ApiResponse<SearchSongResult> {
+        parse: (Map<String, Any?>) -> T?
+    ): ApiResponse<List<T>> {
+        val limit = 50
         return try {
-            val json = useFetch(
-                endpoint = "search.getResults",
-                params = mapOf("q" to query, "p" to page.toString(), "n" to limit.toString())
-            )
+            val json = useFetch(endpoint, mapOf("q" to query, "p" to "0", "n" to limit.toString()))
             val map = parseJsonToMap(json) ?: return ApiResponse(false, null)
-            val total = (map["total"] as? Number)?.toInt() ?: ((map["total"] as? String)?.toIntOrNull() ?: 0)
-            val start = (map["start"] as? Number)?.toInt() ?: ((map["start"] as? String)?.toIntOrNull() ?: 0)
-            val resultsList = (map["results"] as? List<*>)?.filterIsInstance<Map<String, Any?>>() ?: emptyList()
-            val results = resultsList.mapNotNull { parseSong(it) }.take(limit)
-            ApiResponse(true, SearchSongResult(total = total, start = start, results = results))
+            val results = (map["results"] as? List<*>).orEmpty().asSequence()
+                .filterIsInstance<Map<String, Any?>>()
+                .mapNotNull(parse)
+                .take(limit)
+                .toList()
+            ApiResponse(true, results)
         } catch (e: Exception) {
             ApiResponse(false, null)
         }
     }
-
-    override suspend fun searchArtists(
-        query: String,
-        page: Int,
-        limit: Int
-    ): ApiResponse<SearchArtistResult> {
-        return try {
-            val json = useFetch(
-                endpoint = "search.getArtistResults",
-                params = mapOf("q" to query, "p" to page.toString(), "n" to limit.toString())
-            )
-            val map = parseJsonToMap(json) ?: return ApiResponse(false, null)
-            val total = (map["total"] as? Number)?.toInt() ?: ((map["total"] as? String)?.toIntOrNull() ?: 0)
-            val start = (map["start"] as? Number)?.toInt() ?: ((map["start"] as? String)?.toIntOrNull() ?: 0)
-            val resultsList = (map["results"] as? List<*>)?.filterIsInstance<Map<String, Any?>>() ?: emptyList()
-            val results = resultsList.mapNotNull { parseSearchArtist(it) }.take(limit)
-            ApiResponse(true, SearchArtistResult(total = total, start = start, results = results))
-        } catch (e: Exception) {
-            ApiResponse(false, null)
-        }
-    }
-
-    override suspend fun searchAlbums(
-        query: String,
-        page: Int,
-        limit: Int
-    ): ApiResponse<SearchAlbumResult> {
-        return try {
-            val json = useFetch(
-                endpoint = "search.getAlbumResults",
-                params = mapOf("q" to query, "p" to page.toString(), "n" to limit.toString())
-            )
-            val map = parseJsonToMap(json) ?: return ApiResponse(false, null)
-            val total = (map["total"] as? Number)?.toInt() ?: ((map["total"] as? String)?.toIntOrNull() ?: 0)
-            val start = (map["start"] as? Number)?.toInt() ?: ((map["start"] as? String)?.toIntOrNull() ?: 0)
-            val resultsList = (map["results"] as? List<*>)?.filterIsInstance<Map<String, Any?>>() ?: emptyList()
-            val results = resultsList.mapNotNull { parseAlbum(it) }.take(limit)
-            ApiResponse(true, SearchAlbumResult(total = total, start = start, results = results))
-        } catch (e: Exception) {
-            ApiResponse(false, null)
-        }
-    }
-
-    override suspend fun searchPlaylists(
-        query: String,
-        page: Int,
-        limit: Int
-    ): ApiResponse<SearchPlaylistResult> {
-        return try {
-            val json = useFetch(
-                endpoint = "search.getPlaylistResults",
-                params = mapOf("q" to query, "p" to page.toString(), "n" to limit.toString())
-            )
-            val map = parseJsonToMap(json) ?: return ApiResponse(false, null)
-            val total = (map["total"] as? Number)?.toInt() ?: ((map["total"] as? String)?.toIntOrNull() ?: 0)
-            val start = (map["start"] as? Number)?.toInt() ?: ((map["start"] as? String)?.toIntOrNull() ?: 0)
-            val resultsList = (map["results"] as? List<*>)?.filterIsInstance<Map<String, Any?>>() ?: emptyList()
-            val results = resultsList.mapNotNull { parsePlaylist(it) }.take(limit)
-            ApiResponse(true, SearchPlaylistResult(total = total, start = start, results = results))
-        } catch (e: Exception) {
-            ApiResponse(false, null)
-        }
-    }
-
 
     override suspend fun getSongById(id: String): ApiResponse<List<Song>> {
         return try {
@@ -491,19 +324,8 @@ class SaavnApiImpl @Inject constructor(
                 params = mapOf("pids" to id)
             )
             val map = parseJsonToMap(json) ?: return ApiResponse(false, null)
-            val songsList = mutableListOf<Song>()
-            val rawSongs = map["songs"] as? List<*>
-            if (rawSongs != null) {
-                rawSongs.filterIsInstance<Map<String, Any?>>().forEach { songMap ->
-                    parseSong(songMap)?.let { songsList.add(it) }
-                }
-            } else {
-                map.forEach { (_, value) ->
-                    if (value is Map<*, *>) {
-                        parseSong(value as? Map<String, Any?>)?.let { songsList.add(it) }
-                    }
-                }
-            }
+            val songsList = parseSongs(map["songs"])
+                ?: map.values.filterIsInstance<Map<String, Any?>>().mapNotNull(::parseSong)
             ApiResponse(true, songsList)
         } catch (e: Exception) {
             ApiResponse(false, null)
@@ -544,18 +366,14 @@ class SaavnApiImpl @Inject constructor(
         }
     }
 
-    override suspend fun getArtistById(
-        id: String,
-        songCount: Int,
-        albumCount: Int
-    ): ApiResponse<ArtistDetail> {
+    override suspend fun getArtistById(id: String): ApiResponse<ArtistDetail> {
         return try {
             val json = useFetch(
                 endpoint = "artist.getArtistPageDetails",
                 params = mapOf(
                     "artistId" to id,
-                    "n_song" to songCount.toString(),
-                    "n_album" to albumCount.toString(),
+                    "n_song" to "50",
+                    "n_album" to "50",
                     "page" to "0",
                     "sort_order" to "desc",
                     "category" to "popularity"
@@ -563,8 +381,7 @@ class SaavnApiImpl @Inject constructor(
                 context = "android"
             )
             val map = parseJsonToMap(json) ?: return ApiResponse(false, null)
-            val artistDetail = parseArtistDetail(map) ?: return ApiResponse(false, null)
-            ApiResponse(true, artistDetail)
+            ApiResponse(true, parseArtistDetail(map))
         } catch (e: Exception) {
             ApiResponse(false, null)
         }
@@ -577,18 +394,13 @@ class SaavnApiImpl @Inject constructor(
                 params = mapOf("albumid" to id)
             )
             val map = parseJsonToMap(json) ?: return ApiResponse(false, null)
-            val album = parseAlbum(map) ?: return ApiResponse(false, null)
-            ApiResponse(true, album)
+            ApiResponse(true, parseAlbum(map))
         } catch (e: Exception) {
             ApiResponse(false, null)
         }
     }
 
-    override suspend fun getPlaylistById(
-        id: String,
-        page: Int,
-        limit: Int
-    ): ApiResponse<Playlist> {
+    override suspend fun getPlaylistById(id: String): ApiResponse<Playlist> {
         return try {
             val stationInfo = channelStations[id]
             if (stationInfo != null) {
@@ -637,7 +449,7 @@ class SaavnApiImpl @Inject constructor(
                                 params = mapOf("listid" to playlistId, "n" to "50", "p" to "0")
                             )
                             val playlistMap = parseJsonToMap(playlistJson)
-                            val playlist = parsePlaylist(playlistMap)
+                            val playlist = playlistMap?.let(::parsePlaylist)
                             if (playlist != null) {
                                 val uniqueSongs = SongDeduplicator.deduplicate(playlist.songs)
                                 return ApiResponse(true, playlist.copy(id = id, name = stationInfo.title + " Radio", songCount = uniqueSongs.size, songs = uniqueSongs))
@@ -653,13 +465,7 @@ class SaavnApiImpl @Inject constructor(
                     id = id,
                     name = stationInfo.title + " Radio",
                     description = "Featured ${stationInfo.title} curated dynamically from JioSaavn radio.",
-                    year = Calendar.getInstance().get(Calendar.YEAR),
-                    type = "playlist",
-                    playCount = 999999,
-                    language = stationInfo.language,
-                    explicitContent = false,
                     songCount = uniqueSongs.size,
-                    url = "",
                     image = listOf(
                         DownloadLink("50x50", "https://c.saavncdn.com/editorial/LoveNotes_saavn_radio_20211115090755_150x150.jpg"),
                         DownloadLink("150x150", "https://c.saavncdn.com/editorial/LoveNotes_saavn_radio_20211115090755_150x150.jpg"),
@@ -675,7 +481,7 @@ class SaavnApiImpl @Inject constructor(
                 params = mapOf("listid" to id, "n" to "1000", "p" to "0")
             )
             val map = parseJsonToMap(json) ?: return ApiResponse(false, null)
-            val playlist = parsePlaylist(map) ?: return ApiResponse(false, null)
+            val playlist = parsePlaylist(map)
             val uniqueSongs = SongDeduplicator.deduplicate(playlist.songs)
             ApiResponse(true, playlist.copy(songCount = uniqueSongs.size, songs = uniqueSongs))
         } catch (e: Exception) {
@@ -701,35 +507,10 @@ class SaavnApiImpl @Inject constructor(
             var position = 0
 
             map.forEach { (key, value) ->
-                val isArray = value is List<*>
-                val title = if (isArray) {
-                    formatSectionTitle(key)
-                } else {
-                    val sectionMap = value as? Map<String, Any?>
-                    sectionMap?.get("title") as? String ?: formatSectionTitle(key)
-                }
-                
-                val subtitle = if (isArray) {
-                    null
-                } else {
-                    val sectionMap = value as? Map<String, Any?>
-                    sectionMap?.get("subtitle") as? String
-                }
-
-                val source = if (isArray) {
-                    key
-                } else {
-                    val sectionMap = value as? Map<String, Any?>
-                    sectionMap?.get("source") as? String ?: key
-                }
-
-                val pos = if (isArray) {
-                    position++
-                } else {
-                    val sectionMap = value as? Map<String, Any?>
-                    val rawPos = sectionMap?.get("position")
-                    (rawPos as? String)?.toIntOrNull() ?: (rawPos as? Number)?.toInt() ?: position++
-                }
+                val section = value as? Map<String, Any?>
+                val title = section?.get("title") as? String ?: formatSectionTitle(key)
+                val source = section?.get("source") as? String ?: key
+                val pos = section?.number("position") ?: position++
 
                 val dataList = when (value) {
                     is List<*> -> value.filterIsInstance<Map<String, Any?>>()
@@ -737,13 +518,12 @@ class SaavnApiImpl @Inject constructor(
                     else -> emptyList()
                 }
 
-                val data = dataList.mapNotNull { parseModuleItem(it) }
+                val data = dataList.map(::parseModuleItem)
 
                 if (data.isNotEmpty()) {
                     sections.add(
                         ModuleSection(
                             title = title,
-                            subtitle = subtitle,
                             source = source,
                             position = pos,
                             data = data
