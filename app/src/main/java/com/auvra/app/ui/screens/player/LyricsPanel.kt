@@ -1,6 +1,5 @@
 package com.auvra.app.ui.screens.player
 
-import android.os.Build
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -17,8 +16,6 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -37,7 +34,6 @@ private const val ScrollLeadMs = 350
 private val lyricEasing = CubicBezierEasing(.41f, 0f, .12f, .99f)
 private val settle = tween<Float>(400, easing = lyricEasing)
 private val opacityByDistance = floatArrayOf(1f, .74f, .6f, .48f, .4f, .34f)
-private val blurByDistance = floatArrayOf(0f, 1f, 1f, 1.7f, 2.4f)
 
 @Composable
 internal fun LyricsPanel(
@@ -74,7 +70,7 @@ internal fun LyricsPanel(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().scrollEdges(list, width = 46.dp), state = list,
+        LazyColumn(Modifier.fillMaxSize().scrollEdges(list, width = 46.dp, blur = false), state = list,
             contentPadding = PaddingValues(top = maxHeight * if (lyrics.synced) .25f else .08f,
                 bottom = maxHeight * if (lyrics.synced) .65f else .1f)) {
             itemsIndexed(lyrics.lines) { index, line ->
@@ -120,11 +116,6 @@ private fun Modifier.lyricHighlight(index: Int, active: Int, browsing: Boolean, 
     val lit by animateFloatAsState(
         if (index <= active || browsing) 1f else .45f, label = "Lyric highlight"
     )
-    val blur by animateFloatAsState(
-        if (Build.VERSION.SDK_INT < 31 || browsing) 0f
-        else blurByDistance[distance.coerceAtMost(blurByDistance.lastIndex)],
-        settle, label = "Lyric blur"
-    )
     return this
         .semantics { selected = current }
         .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -133,7 +124,5 @@ private fun Modifier.lyricHighlight(index: Int, active: Int, browsing: Boolean, 
             scaleX = scale
             scaleY = scale
             transformOrigin = TransformOrigin(if (rtl) 1f else 0f, .5f)
-            val radius = blur.dp.toPx()
-            renderEffect = if (radius > 0f) BlurEffect(radius, radius, TileMode.Decal) else null
         }
 }

@@ -60,8 +60,8 @@ private fun ScrollableState.distanceToEnd(): Int {
     }
 }
 
-fun Modifier.scrollEdges(state: ScrollableState, horizontal: Boolean = false, width: Dp = 28.dp): Modifier =
-    softEdges(horizontal, width, blur = true, start = state::distanceToStart, end = state::distanceToEnd)
+fun Modifier.scrollEdges(state: ScrollableState, horizontal: Boolean = false, width: Dp = 28.dp, blur: Boolean = true): Modifier =
+    softEdges(horizontal, width, blur = blur, start = state::distanceToStart, end = state::distanceToEnd)
 
 private fun smootherStep(t: Float): Float {
     val x = t.coerceIn(0f, 1f)

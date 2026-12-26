@@ -9,7 +9,6 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextLayoutResult
@@ -68,7 +67,7 @@ internal fun WordSyncedText(
                 onDrawWithContent {
                     val now = clock()
                     val singing = if (singleLine) null else words.firstOrNull { now > it.start && now < it.end }
-                    if (singing == null) drawContent() else drawLifted(result, singing, now)
+                    if (singing == null) drawContent() else drawWithGlow(result, singing, now)
                     for (word in words) {
                         for (part in word.parts) maskUnsung(part, now)
                     }
@@ -138,21 +137,16 @@ private fun TextLayoutResult.wordBounds(line: LyricLine): List<Word> = buildList
     }
 }
 
-private fun ContentDrawScope.drawLifted(layout: TextLayoutResult, word: Word, now: Long) {
+private fun ContentDrawScope.drawWithGlow(layout: TextLayoutResult, word: Word, now: Long) {
     val duration = word.end - word.start
+    if (duration <= 450) return drawContent()
     val strength = sin(PI * (now - word.start) / duration).toFloat()
-    val lift = 2.dp.toPx() * strength
-    val rect = word.bounds
-    clipRect(rect.left, rect.top, rect.right, rect.bottom, ClipOp.Difference) { this@drawLifted.drawContent() }
-    // A held note blooms gently. Short syllables share the word's lift without flashing.
     val glow = ((duration - 450) / 600f).coerceIn(0f, 1f) * strength
-    clipRect(rect.left, rect.top - lift, rect.right, rect.bottom) {
-        translate(top = -lift) {
-            if (glow > 0) {
-                drawText(layout, color = Color.White,
-                    shadow = Shadow(Color.White.copy(alpha = .62f * glow), blurRadius = 7.dp.toPx()))
-            } else this@drawLifted.drawContent()
-        }
+    val rect = word.bounds
+    clipRect(rect.left, rect.top, rect.right, rect.bottom, ClipOp.Difference) { this@drawWithGlow.drawContent() }
+    clipRect(rect.left, rect.top, rect.right, rect.bottom) {
+        drawText(layout, color = Color.White,
+            shadow = Shadow(Color.White.copy(alpha = .62f * glow), blurRadius = 7.dp.toPx()))
     }
 }
 
