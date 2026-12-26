@@ -33,7 +33,6 @@ import coil3.compose.AsyncImage
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -47,6 +46,8 @@ import com.auvra.app.data.model.Song
 import com.auvra.app.ui.components.*
 import com.auvra.app.ui.theme.LocalDynamicThemePalette
 import com.auvra.app.ui.theme.SystemBarIcons
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private enum class Panel { Cover, Lyrics, Queue }
 
@@ -83,15 +84,19 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
     val playing by player.isPlaying.collectAsState()
     val online by player.isOnline.collectAsState()
     var panel by remember { mutableStateOf(Panel.Cover) }
+    var returning by remember(panel) { mutableStateOf(false) }
+    val show: (Panel) -> Unit = { target ->
+        if (panel == Panel.Queue && target == Panel.Cover) returning = true
+        else panel = target
+    }
     val lyrics = key(song, online) {
         produceState<Lyrics?>(null) { value = player.loadLyrics(song) { value = it } }.value
     }
-    val back = { if (panel == Panel.Cover) onCollapse() else panel = Panel.Cover }
-    BackHandler(onBack = back)
+    BackHandler { if (panel == Panel.Cover) onCollapse() else show(Panel.Cover) }
     SystemBarIcons(lightBackground = false, hideStatusBar = true)
     CompositionLocalProvider(LocalContentColor provides Color.White) {
         Box(modifier.background(Color.Black)
-            .panelSwipes(panel) { panel = it }
+            .panelSwipes(panel, show)
             .pointerInput(Unit) { detectTapGestures {} }) {
             Backdrop()
             val topInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() + 32.dp
@@ -100,7 +105,8 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
                     .clickable(onClickLabel = "Collapse player", onClick = onCollapse))
                 BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 30.dp)) {
                     if (maxWidth >= 560.dp && maxWidth > maxHeight) {
-                        PlayerBody(player, song, playing, panel, lyrics, topInset, Modifier, wide = true) { panel = it }
+                        PlayerBody(player, song, playing, panel, lyrics, topInset, Modifier,
+                            wide = true, returning = returning) { panel = it }
                     } else {
                         SharedTransitionLayout(Modifier.fillMaxSize()) {
                             AnimatedContent(
@@ -113,12 +119,9 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
                             ) { page ->
                                 val visibility = this
                                 if (page == Panel.Queue) {
-                                    Queue(player, panel == Panel.Queue, artwork = { index, item ->
+                                    Queue(player, panel == Panel.Queue, returning, artwork = { index, item ->
                                         queueArtwork(visibility, index, item)
-                                    }) { index ->
-                                        player.playQueueIndex(index)
-                                        panel = Panel.Cover
-                                    }
+                                    }) { panel = Panel.Cover }
                                 } else {
                                     val index by player.queueIndex.collectAsState()
                                     PlayerBody(player, song, playing, page, lyrics, topInset,
@@ -148,7 +151,7 @@ private fun SharedTransitionScope.queueArtwork(
 @Composable
 private fun PlayerBody(
     player: PlayerViewModel, song: Song, playing: Boolean, panel: Panel, lyrics: Lyrics?,
-    topInset: Dp, artwork: Modifier, wide: Boolean = false, show: (Panel) -> Unit
+    topInset: Dp, artwork: Modifier, wide: Boolean = false, returning: Boolean = false, show: (Panel) -> Unit
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 650.dp
@@ -186,10 +189,7 @@ private fun PlayerBody(
                     label = "Landscape queue"
                 ) { page ->
                     if (page == Panel.Queue) {
-                        Queue(player, visible = panel == Panel.Queue) { index ->
-                            player.playQueueIndex(index)
-                            show(Panel.Cover)
-                        }
+                        Queue(player, visible = panel == Panel.Queue, returning = returning) { show(Panel.Cover) }
                     } else {
                         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
                             credits()
@@ -468,20 +468,55 @@ private fun LyricsContent(
     }
 }
 
+// Bring the thumbnail just inside the nearest clear edge before sharedBounds takes over.
+internal suspend fun LazyListState.revealPlayingItem(index: Int) {
+    scroll(MutatePriority.PreventUserInput) {
+        val info = layoutInfo
+        val rows = info.visibleItemsInfo
+        if (index !in 0 until info.totalItemsCount || rows.isEmpty()) return@scroll
+        val row = rows.firstOrNull { it.index == index }
+        // Item offsets are relative to the end of the top padding, which matches the blur width.
+        val bottom = info.viewportEndOffset - if (canScrollForward) info.beforeContentPadding else 0
+        if (row != null && row.offset >= 0 && row.offset + row.size <= bottom) return@scroll
+
+        val above = row?.let { it.offset < 0 } ?: (index < rows.first().index)
+        fun targetOffset(height: Int) = if (above) 0 else (bottom - height).coerceAtLeast(0)
+        val target = targetOffset(row?.size ?: rows.last().size)
+        val scope = LazyLayoutScrollScope(this@revealPlayingItem, this)
+        val distance = scope.calculateDistanceTo(index, -target).toFloat()
+        val screens = abs(distance) / info.viewportSize.height.coerceAtLeast(1)
+        val duration = (180 + 120 * screens).coerceAtMost(350f).roundToInt()
+        var consumed = 0f
+        animate(0f, distance, animationSpec = tween(duration, easing = LinearOutSlowInEasing)) { value, _ ->
+            consumed += scrollBy(value - consumed)
+        }
+        // Correct an estimate only if the measured thumbnail still intersects the blur.
+        val reached = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+        if (reached == null || reached.offset < 0 || reached.offset + reached.size > bottom) {
+            scope.snapToItem(index, -targetOffset(reached?.size ?: rows.last().size))
+        }
+    }
+}
+
 @Composable
 private fun Queue(
-    player: PlayerViewModel, visible: Boolean,
-    artwork: (@Composable (Int, Song) -> Modifier)? = null, select: (Int) -> Unit
+    player: PlayerViewModel, visible: Boolean, returning: Boolean,
+    artwork: (@Composable (Int, Song) -> Modifier)? = null, close: () -> Unit
 ) {
     val songs by player.queue.collectAsState()
     val index by player.queueIndex.collectAsState()
     val sidePanel = artwork == null
-    val edge = if (sidePanel) 28.dp else 8.dp
-    val inset = with(LocalDensity.current) { if (sidePanel) edge.roundToPx() else 0 }
+    val edge = 28.dp
     // Compose the current row immediately and keep the tapped row still while it expands.
     val list = rememberLazyListState(initialFirstVisibleItemIndex = index.coerceAtLeast(0))
-    LaunchedEffect(index, visible, inset) {
-        if (visible && index in songs.indices) list.animateScrollToItem(index, scrollOffset = -inset)
+    LaunchedEffect(index, visible, returning) {
+        if (!visible) return@LaunchedEffect
+        if (returning) {
+            list.revealPlayingItem(index)
+            close()
+        } else if (index in songs.indices) {
+            list.animateScrollToItem(index)
+        }
     }
     Column(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 560.dp)) {
         val shuffle by player.isShuffleEnabled.collectAsState()
@@ -489,9 +524,9 @@ private fun Queue(
             Text("Playing next", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             ShuffleButton(shuffle, player::toggleShuffle)
         }
-        Spacer(Modifier.height(if (sidePanel) 8.dp else 16.dp))
+        // Keep the current artwork clear of the blur from the first shared-transition frame.
         LazyColumn(Modifier.fillMaxWidth().scrollEdges(list, width = edge), state = list,
-            contentPadding = PaddingValues(bottom = if (sidePanel) 0.dp else 24.dp)) {
+            contentPadding = PaddingValues(top = edge, bottom = if (sidePanel) 0.dp else 24.dp)) {
             itemsIndexed(songs, key = { i, song -> "$i-${song.id}" }) { i, song ->
                 val dismiss = rememberSwipeToDismissBoxState()
                 SwipeToDismissBox(
@@ -505,7 +540,10 @@ private fun Queue(
                     },
                     onDismiss = { player.removeFromQueue(i) }
                 ) {
-                    SongListItem(song, player, { select(i) }, artworkModifier = artwork?.invoke(i, song) ?: Modifier,
+                    SongListItem(song, player, {
+                        player.playQueueIndex(i)
+                        close()
+                    }, artworkModifier = artwork?.invoke(i, song) ?: Modifier,
                         ink = Color.White, muted = Color.White.copy(.7f))
                 }
             }
