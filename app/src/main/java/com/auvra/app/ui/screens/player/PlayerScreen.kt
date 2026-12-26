@@ -88,7 +88,7 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
     }
     val back = { if (panel == Panel.Cover) onCollapse() else panel = Panel.Cover }
     BackHandler(onBack = back)
-    SystemBarIcons(lightBackground = false)
+    SystemBarIcons(lightBackground = false, hideStatusBar = true)
     CompositionLocalProvider(LocalContentColor provides Color.White) {
         Box(modifier.background(Color.Black)
             .panelSwipes(panel) { panel = it }
@@ -96,10 +96,8 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
             Backdrop()
             val topInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() + 32.dp
             Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.zIndex(1f).width(96.dp).height(32.dp).clickable(onClickLabel = "Collapse player", onClick = onCollapse),
-                    contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(38.dp, 5.dp).background(Color.White.copy(.45f), CircleShape))
-                }
+                Spacer(Modifier.zIndex(1f).size(96.dp, 32.dp)
+                    .clickable(onClickLabel = "Collapse player", onClick = onCollapse))
                 BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 30.dp)) {
                     val wide = maxWidth >= 560.dp && maxWidth > maxHeight
                     val compact = maxHeight < 650.dp

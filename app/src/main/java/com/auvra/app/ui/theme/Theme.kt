@@ -9,6 +9,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 val LocalDynamicThemePalette = staticCompositionLocalOf { DefaultDynamicPalette }
 
@@ -33,16 +35,25 @@ private val light = lightColorScheme(
 )
 
 @Composable
-fun SystemBarIcons(lightBackground: Boolean) {
+fun SystemBarIcons(lightBackground: Boolean, hideStatusBar: Boolean = false) {
     val view = LocalView.current
     val window = (view.context as? Activity)?.window ?: return
-    DisposableEffect(window, lightBackground) {
+    DisposableEffect(window, lightBackground, hideStatusBar) {
         val controller = WindowCompat.getInsetsController(window, view)
         val status = controller.isAppearanceLightStatusBars
         val navigation = controller.isAppearanceLightNavigationBars
+        val behavior = controller.systemBarsBehavior
         controller.isAppearanceLightStatusBars = lightBackground
         controller.isAppearanceLightNavigationBars = lightBackground
+        if (hideStatusBar) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        }
         onDispose {
+            if (hideStatusBar) {
+                controller.show(WindowInsetsCompat.Type.statusBars())
+                controller.systemBarsBehavior = behavior
+            }
             controller.isAppearanceLightStatusBars = status
             controller.isAppearanceLightNavigationBars = navigation
         }
