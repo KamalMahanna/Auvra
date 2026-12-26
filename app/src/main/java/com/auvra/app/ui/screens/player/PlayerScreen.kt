@@ -99,48 +99,115 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
                 Spacer(Modifier.zIndex(1f).size(96.dp, 32.dp)
                     .clickable(onClickLabel = "Collapse player", onClick = onCollapse))
                 BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 30.dp)) {
-                    val wide = maxWidth >= 560.dp && maxWidth > maxHeight
-                    val compact = maxHeight < 650.dp
-                    val credits = @Composable {
-                        Credits(player, song, panel, small = !wide && panel != Panel.Cover) {
-                            panel = if (panel == Panel.Queue) Panel.Cover else Panel.Queue
-                        }
-                    }
-                    val controls: @Composable ColumnScope.() -> Unit = {
-                        AnimatedVisibility(
-                            visible = panel == Panel.Cover,
-                            enter = expandVertically(tween(360)) + fadeIn(tween(220, 120)),
-                            exit = shrinkVertically(tween(320)) + fadeOut(tween(140))
-                        ) {
-                            PlayerControls(player, song, lyrics, compact) { panel = Panel.Lyrics }
-                        }
-                    }
-                    if (wide) {
-                        Row(Modifier.fillMaxSize().padding(bottom = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(36.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                Cover(player, song, playing, Modifier.fillMaxSize())
-                            }
-                            Column(Modifier.weight(1f).widthIn(max = 560.dp),
-                                verticalArrangement = Arrangement.Center) {
-                                credits()
-                                if (panel != Panel.Cover) {
-                                    PanelContent(panel, lyrics, player, playing, Modifier.weight(1f))
-                                }
-                                controls()
-                            }
-                        }
+                    if (maxWidth >= 560.dp && maxWidth > maxHeight) {
+                        PlayerBody(player, song, playing, panel, lyrics, topInset, Modifier, wide = true) { panel = it }
                     } else {
-                        Column(Modifier.align(Alignment.Center).widthIn(max = 560.dp).fillMaxSize()
-                            .padding(bottom = if (compact) 8.dp else 32.dp)) {
-                            PlayerTop(player, song, playing, panel, lyrics, topInset, Modifier.weight(1f), credits) {
-                                panel = Panel.Cover
+                        SharedTransitionLayout(Modifier.fillMaxSize()) {
+                            AnimatedContent(
+                                targetState = panel,
+                                contentKey = { it == Panel.Queue },
+                                transitionSpec = {
+                                    (fadeIn(tween(260, 100)) togetherWith fadeOut(tween(200))).using(null)
+                                },
+                                label = "Playing next"
+                            ) { page ->
+                                val visibility = this
+                                if (page == Panel.Queue) {
+                                    Queue(player, panel == Panel.Queue, artwork = { index, item ->
+                                        queueArtwork(visibility, index, item)
+                                    }) { index ->
+                                        player.playQueueIndex(index)
+                                        panel = Panel.Cover
+                                    }
+                                } else {
+                                    val index by player.queueIndex.collectAsState()
+                                    PlayerBody(player, song, playing, page, lyrics, topInset,
+                                        queueArtwork(visibility, index, song)) { panel = it }
+                                }
                             }
-                            controls()
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SharedTransitionScope.queueArtwork(
+    visibility: AnimatedVisibilityScope, index: Int, song: Song
+): Modifier = Modifier.sharedBounds(
+    sharedContentState = rememberSharedContentState(index to song.id),
+    animatedVisibilityScope = visibility,
+    boundsTransform = { _, _ -> tween(430, easing = CubicBezierEasing(.32f, 0f, .16f, 1f)) },
+    resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+    enter = fadeIn(tween(240, 100)),
+    exit = fadeOut(tween(300, 100))
+)
+
+@Composable
+private fun PlayerBody(
+    player: PlayerViewModel, song: Song, playing: Boolean, panel: Panel, lyrics: Lyrics?,
+    topInset: Dp, artwork: Modifier, wide: Boolean = false, show: (Panel) -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxHeight < 650.dp
+        val credits = @Composable {
+            Credits(player, song, small = !wide && panel != Panel.Cover) { show(Panel.Queue) }
+        }
+        val controls: @Composable ColumnScope.(Panel) -> Unit = { page ->
+            AnimatedVisibility(
+                visible = page == Panel.Cover,
+                enter = expandVertically(tween(360)) + fadeIn(tween(220, 120)),
+                exit = shrinkVertically(tween(320)) + fadeOut(tween(140))
+            ) {
+                PlayerControls(player, song, lyrics, compact) { show(Panel.Lyrics) }
+            }
+        }
+        if (wide) {
+            Row(Modifier.fillMaxSize().padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(36.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Cover(player, song, playing, Modifier.fillMaxSize(), artwork)
+                }
+                AnimatedContent(
+                    targetState = panel,
+                    modifier = Modifier.weight(1f).widthIn(max = 560.dp).fillMaxHeight(),
+                    contentKey = { it == Panel.Queue },
+                    transitionSpec = {
+                        val direction = if (targetState == Panel.Queue) 1 else -1
+                        val enter = slideInVertically(tween(380)) { direction * it / 3 } +
+                            fadeIn(tween(250, 70))
+                        val exit = slideOutVertically(tween(290)) { -direction * it / 4 } +
+                            fadeOut(tween(180))
+                        enter togetherWith exit
+                    },
+                    label = "Landscape queue"
+                ) { page ->
+                    if (page == Panel.Queue) {
+                        Queue(player, visible = panel == Panel.Queue) { index ->
+                            player.playQueueIndex(index)
+                            show(Panel.Cover)
+                        }
+                    } else {
+                        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                            credits()
+                            if (page == Panel.Lyrics) {
+                                LyricsContent(lyrics, player, playing, Modifier.weight(1f))
+                            }
+                            controls(page)
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.align(Alignment.Center).widthIn(max = 560.dp).fillMaxSize()
+                .padding(bottom = if (compact) 8.dp else 32.dp)) {
+                PlayerTop(player, song, playing, panel, lyrics, topInset, Modifier.weight(1f), artwork, credits) {
+                    show(Panel.Cover)
+                }
+                controls(panel)
             }
         }
     }
@@ -164,7 +231,7 @@ private fun Backdrop() {
 @Composable
 private fun PlayerTop(
     player: PlayerViewModel, song: Song, playing: Boolean, panel: Panel, lyrics: Lyrics?,
-    topInset: Dp, modifier: Modifier, credits: @Composable () -> Unit, closePanel: () -> Unit
+    topInset: Dp, modifier: Modifier, artwork: Modifier, credits: @Composable () -> Unit, closePanel: () -> Unit
 ) {
     val progress by animateFloatAsState(if (panel == Panel.Cover) 0f else 1f,
         tween(430, easing = CubicBezierEasing(.32f, 0f, .16f, 1f)), label = "Fold cover")
@@ -178,7 +245,7 @@ private fun PlayerTop(
             enter = fadeIn(tween(250, 160)) + slideInVertically(tween(380)) { it / 6 },
             exit = fadeOut(tween(130))
         ) {
-            PanelContent(panel, lyrics, player, playing, Modifier.fillMaxSize())
+            LyricsContent(lyrics, player, playing, Modifier.fillMaxSize())
         }
         val thumbTap = if (panel == Panel.Cover) Modifier else Modifier.clickable(onClick = closePanel)
         if (maxWidth < 560.dp && song.highQualityImageUrl != null) {
@@ -190,13 +257,13 @@ private fun PlayerTop(
                 }
                 .size(lerp(maxWidth + 60.dp, 54.dp, progress), lerp(bannerHeight, 54.dp, progress))
                 .then(thumbTap)
-            Banner(player, song, progress, frame)
+            Banner(player, song, progress, frame.then(artwork))
         } else {
             Cover(player, song, playing || panel != Panel.Cover,
                 Modifier.offset {
                     IntOffset(lerp((maxWidth - cover) / 2, 0.dp, progress).roundToPx(), lerp(top, 4.dp, progress).roundToPx())
                 }
-                    .size(side).then(thumbTap))
+                    .size(side).then(thumbTap), artwork)
         }
         Box(Modifier.padding(start = 68.dp * progress)
             .offset { IntOffset(0, lerp((maxHeight - 63.dp).coerceAtLeast(0.dp), 0.dp, progress).roundToPx()) }
@@ -231,14 +298,14 @@ private fun Banner(player: PlayerViewModel, song: Song, folded: Float, modifier:
 }
 
 @Composable
-private fun Cover(player: PlayerViewModel, song: Song, fullSize: Boolean, modifier: Modifier) {
+private fun Cover(player: PlayerViewModel, song: Song, fullSize: Boolean, modifier: Modifier, artwork: Modifier) {
     val scale by animateFloatAsState(if (fullSize) 1f else .84f, spring(.8f, 215f), label = "Sleeve")
     val shape = RoundedCornerShape(12.dp)
     val index by player.queueIndex.collectAsState()
     Box(modifier.trackSwipes(player), contentAlignment = Alignment.Center) {
         AnimatedContent(
             targetState = song to index, contentKey = { it.first.id },
-            modifier = Modifier.aspectRatio(1f).graphicsLayer { scaleX = scale; scaleY = scale }
+            modifier = Modifier.aspectRatio(1f).then(artwork).graphicsLayer { scaleX = scale; scaleY = scale }
                 .shadow(22.dp, shape).clip(shape),
             transitionSpec = {
                 val sign = if (targetState.second < initialState.second) -1 else 1
@@ -251,14 +318,13 @@ private fun Cover(player: PlayerViewModel, song: Song, fullSize: Boolean, modifi
 
 @Composable
 private fun Credits(
-    player: PlayerViewModel, song: Song, panel: Panel, small: Boolean, toggleQueue: () -> Unit
+    player: PlayerViewModel, song: Song, small: Boolean, openQueue: () -> Unit
 ) {
     val titleSize by animateFloatAsState(if (small) 17f else 23f, tween(340), label = "Title")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Crossfade(song, modifier = Modifier.weight(1f).semantics {
-            val label = if (panel == Panel.Queue) "Close Playing next" else "Open Playing next"
-            customActions = listOf(CustomAccessibilityAction(label) {
-                toggleQueue()
+            customActions = listOf(CustomAccessibilityAction("Open Playing next") {
+                openQueue()
                 true
             })
         }, label = "Credits") { item ->
@@ -270,12 +336,7 @@ private fun Credits(
             }
         }
         Spacer(Modifier.width(8.dp))
-        if (panel == Panel.Queue) {
-            val shuffle by player.isShuffleEnabled.collectAsState()
-            ShuffleButton(shuffle, player::toggleShuffle)
-        } else {
-            DownloadButton(song, player, Color.White)
-        }
+        DownloadButton(song, player, Color.White)
     }
 }
 
@@ -388,47 +449,49 @@ private fun time(ms: Long): String {
 }
 
 @Composable
-private fun PanelContent(
-    panel: Panel, lyrics: Lyrics?, player: PlayerViewModel, playing: Boolean, modifier: Modifier
+private fun LyricsContent(
+    lyrics: Lyrics?, player: PlayerViewModel, playing: Boolean, modifier: Modifier
 ) {
-    Crossfade(panel, modifier, label = "Player content") {
-        when (it) {
-            Panel.Cover -> Unit
-            Panel.Queue -> Queue(player)
-            Panel.Lyrics -> {
-                when {
-                    lyrics == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Loading lyrics…")
-                    }
-                    lyrics.lines.isEmpty() -> Box(Modifier.fillMaxSize())
-                    else -> key(lyrics) {
-                        LyricsPanel(
-                            lyrics = lyrics,
-                            playback = player.playhead.collectAsStateWithLifecycle(),
-                            playing = playing,
-                            livePosition = player::lyricPositionMs,
-                            onSeek = player::seekTo
-                        )
-                    }
-                }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        when {
+            lyrics == null -> Text("Loading lyrics…")
+            lyrics.lines.isNotEmpty() -> key(lyrics) {
+                LyricsPanel(
+                    lyrics = lyrics,
+                    playback = player.playhead.collectAsStateWithLifecycle(),
+                    playing = playing,
+                    livePosition = player::lyricPositionMs,
+                    onSeek = player::seekTo
+                )
             }
         }
     }
 }
 
 @Composable
-private fun Queue(player: PlayerViewModel) {
+private fun Queue(
+    player: PlayerViewModel, visible: Boolean,
+    artwork: (@Composable (Int, Song) -> Modifier)? = null, select: (Int) -> Unit
+) {
     val songs by player.queue.collectAsState()
     val index by player.queueIndex.collectAsState()
-    val list = rememberLazyListState()
-    val edge = 28.dp
-    val inset = with(LocalDensity.current) { edge.roundToPx() }
-    LaunchedEffect(index, inset) {
-        if (index in songs.indices) list.animateScrollToItem(index, scrollOffset = -inset)
+    val sidePanel = artwork == null
+    val edge = if (sidePanel) 28.dp else 8.dp
+    val inset = with(LocalDensity.current) { if (sidePanel) edge.roundToPx() else 0 }
+    // Compose the current row immediately and keep the tapped row still while it expands.
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = index.coerceAtLeast(0))
+    LaunchedEffect(index, visible, inset) {
+        if (visible && index in songs.indices) list.animateScrollToItem(index, scrollOffset = -inset)
     }
-    Column(Modifier.fillMaxSize()) {
-        Text("Playing next", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-        LazyColumn(Modifier.fillMaxWidth().scrollEdges(list, width = edge), state = list) {
+    Column(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 560.dp)) {
+        val shuffle by player.isShuffleEnabled.collectAsState()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Playing next", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            ShuffleButton(shuffle, player::toggleShuffle)
+        }
+        Spacer(Modifier.height(if (sidePanel) 8.dp else 16.dp))
+        LazyColumn(Modifier.fillMaxWidth().scrollEdges(list, width = edge), state = list,
+            contentPadding = PaddingValues(bottom = if (sidePanel) 0.dp else 24.dp)) {
             itemsIndexed(songs, key = { i, song -> "$i-${song.id}" }) { i, song ->
                 val dismiss = rememberSwipeToDismissBoxState()
                 SwipeToDismissBox(
@@ -442,7 +505,7 @@ private fun Queue(player: PlayerViewModel) {
                     },
                     onDismiss = { player.removeFromQueue(i) }
                 ) {
-                    SongListItem(song, player, { player.playQueueIndex(i) },
+                    SongListItem(song, player, { select(i) }, artworkModifier = artwork?.invoke(i, song) ?: Modifier,
                         ink = Color.White, muted = Color.White.copy(.7f))
                 }
             }

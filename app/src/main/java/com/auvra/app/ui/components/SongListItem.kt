@@ -107,6 +107,7 @@ fun SongListItem(
     modifier: Modifier = Modifier,
     ink: Color = MaterialTheme.colorScheme.onSurface,
     muted: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    artworkModifier: Modifier = Modifier,
     trailingContent: @Composable () -> Unit = { DownloadButton(song, player, muted) }
 ) {
     val current by player.currentSongId.collectAsState()
@@ -116,7 +117,7 @@ fun SongListItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.size(52.dp).clip(RoundedCornerShape(8.dp))) {
-                Artwork(song.mediumQualityImageUrl, Modifier.fillMaxSize())
+                Artwork(song.mediumQualityImageUrl, Modifier.fillMaxSize().then(artworkModifier))
                 if (current == song.id) {
                     val playing by player.isPlaying.collectAsState()
                     PlayingBars(playing)
