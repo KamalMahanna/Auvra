@@ -10,8 +10,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Refresh
-import com.auvra.app.ui.theme.ArrowCircleDown
-import com.auvra.app.ui.theme.MusicNote
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.auvra.app.data.model.Song
 import com.auvra.app.ui.screens.player.PlayerViewModel
+import com.auvra.app.ui.theme.ArrowCircleDown
+import com.auvra.app.ui.theme.MusicNote
 
 @Composable
 fun Modifier.pressScale(scale: Float = 0.96f, onClick: () -> Unit): Modifier {
@@ -107,7 +107,6 @@ fun SongListItem(
     modifier: Modifier = Modifier,
     ink: Color = MaterialTheme.colorScheme.onSurface,
     muted: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    artworkModifier: Modifier = Modifier,
     trailingContent: @Composable () -> Unit = { DownloadButton(song, player, muted) }
 ) {
     val current by player.currentSongId.collectAsState()
@@ -117,7 +116,7 @@ fun SongListItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.size(52.dp).clip(RoundedCornerShape(8.dp))) {
-                Artwork(song.mediumQualityImageUrl, Modifier.fillMaxSize().then(artworkModifier))
+                Artwork(song.mediumQualityImageUrl, Modifier.fillMaxSize())
                 if (current == song.id) {
                     val playing by player.isPlaying.collectAsState()
                     PlayingBars(playing)

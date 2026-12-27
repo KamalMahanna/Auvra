@@ -7,10 +7,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -19,37 +18,36 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
-import com.auvra.app.ui.theme.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.zIndex
-import coil3.compose.AsyncImage
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import com.auvra.app.data.model.LyricLine
 import com.auvra.app.data.model.Lyrics
 import com.auvra.app.data.model.Song
 import com.auvra.app.ui.components.*
 import com.auvra.app.ui.theme.LocalDynamicThemePalette
+import com.auvra.app.ui.theme.Shuffle
 import com.auvra.app.ui.theme.SystemBarIcons
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private enum class Panel { Cover, Lyrics, Queue }
+private val playerGutter = 30.dp
 
 // Let the sheet handle downward drags on the cover and scrollable lists consume their own drags.
 private fun Modifier.panelSwipes(panel: Panel, show: (Panel) -> Unit): Modifier =
@@ -84,11 +82,7 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
     val playing by player.isPlaying.collectAsState()
     val online by player.isOnline.collectAsState()
     var panel by remember { mutableStateOf(Panel.Cover) }
-    var returning by remember(panel) { mutableStateOf(false) }
-    val show: (Panel) -> Unit = { target ->
-        if (panel == Panel.Queue && target == Panel.Cover) returning = true
-        else panel = target
-    }
+    val show: (Panel) -> Unit = { panel = it }
     val lyrics = key(song, online) {
         produceState<Lyrics?>(null) { value = player.loadLyrics(song) { value = it } }.value
     }
@@ -99,65 +93,25 @@ fun PlayerScreen(player: PlayerViewModel, onCollapse: () -> Unit, modifier: Modi
             .panelSwipes(panel, show)
             .pointerInput(Unit) { detectTapGestures {} }) {
             Backdrop()
-            val topInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() + 32.dp
-            Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(Modifier.zIndex(1f).size(96.dp, 32.dp)
-                    .clickable(onClickLabel = "Collapse player", onClick = onCollapse))
-                BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 30.dp)) {
-                    if (maxWidth >= 560.dp && maxWidth > maxHeight) {
-                        PlayerBody(player, song, playing, panel, lyrics, topInset, Modifier,
-                            wide = true, returning = returning) { panel = it }
-                    } else {
-                        SharedTransitionLayout(Modifier.fillMaxSize()) {
-                            AnimatedContent(
-                                targetState = panel,
-                                contentKey = { it == Panel.Queue },
-                                transitionSpec = {
-                                    (fadeIn(tween(260, 100)) togetherWith fadeOut(tween(200))).using(null)
-                                },
-                                label = "Playing next"
-                            ) { page ->
-                                val visibility = this
-                                if (page == Panel.Queue) {
-                                    Queue(player, panel == Panel.Queue, returning, artwork = { index, item ->
-                                        queueArtwork(visibility, index, item)
-                                    }) { panel = Panel.Cover }
-                                } else {
-                                    val index by player.queueIndex.collectAsState()
-                                    PlayerBody(player, song, playing, page, lyrics, topInset,
-                                        queueArtwork(visibility, index, song)) { panel = it }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+            PlayerBody(player, song, playing, panel, lyrics, safeTop + 32.dp, show)
         }
     }
 }
 
 @Composable
-private fun SharedTransitionScope.queueArtwork(
-    visibility: AnimatedVisibilityScope, index: Int, song: Song
-): Modifier = Modifier.sharedBounds(
-    sharedContentState = rememberSharedContentState(index to song.id),
-    animatedVisibilityScope = visibility,
-    boundsTransform = { _, _ -> tween(430, easing = CubicBezierEasing(.32f, 0f, .16f, 1f)) },
-    resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-    enter = fadeIn(tween(240, 100)),
-    exit = fadeOut(tween(300, 100))
-)
-
-@Composable
 private fun PlayerBody(
     player: PlayerViewModel, song: Song, playing: Boolean, panel: Panel, lyrics: Lyrics?,
-    topInset: Dp, artwork: Modifier, wide: Boolean = false, returning: Boolean = false, show: (Panel) -> Unit
+    topInset: Dp, show: (Panel) -> Unit
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val compact = maxHeight < 650.dp
-        val credits = @Composable {
-            Credits(player, song, small = !wide && panel != Panel.Cover) { show(Panel.Queue) }
-        }
+    val safeEdges = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(safeEdges)) {
+        // Keep the banner inside the fade layer, including the area above the player controls.
+        val contentInset = Modifier.padding(horizontal = playerGutter).padding(top = topInset)
+        val contentHeight = maxHeight - topInset
+        val contentWidth = maxWidth - playerGutter * 2
+        val wide = contentWidth >= 560.dp && contentWidth > contentHeight
+        val compact = contentHeight < 650.dp
         val controls: @Composable ColumnScope.(Panel) -> Unit = { page ->
             AnimatedVisibility(
                 visible = page == Panel.Cover,
@@ -167,48 +121,57 @@ private fun PlayerBody(
                 PlayerControls(player, song, lyrics, compact) { show(Panel.Lyrics) }
             }
         }
-        if (wide) {
-            Row(Modifier.fillMaxSize().padding(bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(36.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Cover(player, song, playing, Modifier.fillMaxSize(), artwork)
+        val pages = @Composable { modifier: Modifier ->
+            AnimatedContent(
+                targetState = panel,
+                modifier = modifier,
+                contentAlignment = Alignment.TopCenter,
+                contentKey = { it == Panel.Queue },
+                transitionSpec = {
+                    val direction = if (targetState == Panel.Queue) 1 else -1
+                    val enter = slideInVertically(tween(380)) { direction * it / 3 } +
+                        fadeIn(tween(250, 70))
+                    val exit = slideOutVertically(tween(290)) { -direction * it / 4 } +
+                        fadeOut(tween(180))
+                    val transition = enter togetherWith exit
+                    if (wide) transition else transition.using(null)
+                },
+                label = "Playing next"
+            ) { page ->
+                val credits = @Composable {
+                    Credits(player, song, small = !wide && page != Panel.Cover) { show(Panel.Queue) }
                 }
-                AnimatedContent(
-                    targetState = panel,
-                    modifier = Modifier.weight(1f).widthIn(max = 560.dp).fillMaxHeight(),
-                    contentKey = { it == Panel.Queue },
-                    transitionSpec = {
-                        val direction = if (targetState == Panel.Queue) 1 else -1
-                        val enter = slideInVertically(tween(380)) { direction * it / 3 } +
-                            fadeIn(tween(250, 70))
-                        val exit = slideOutVertically(tween(290)) { -direction * it / 4 } +
-                            fadeOut(tween(180))
-                        enter togetherWith exit
-                    },
-                    label = "Landscape queue"
-                ) { page ->
-                    if (page == Panel.Queue) {
-                        Queue(player, visible = panel == Panel.Queue, returning = returning) { show(Panel.Cover) }
-                    } else {
-                        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-                            credits()
-                            if (page == Panel.Lyrics) {
-                                LyricsContent(lyrics, player, playing, Modifier.weight(1f))
-                            }
-                            controls(page)
+                if (page == Panel.Queue) {
+                    Queue(player, panel == Panel.Queue, sidePanel = wide,
+                        modifier = if (wide) Modifier else contentInset) { show(Panel.Cover) }
+                } else if (wide) {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                        credits()
+                        if (page == Panel.Lyrics) {
+                            LyricsContent(lyrics, player, playing, Modifier.weight(1f))
                         }
+                        controls(page)
+                    }
+                } else {
+                    Column(contentInset.widthIn(max = 560.dp).fillMaxSize()
+                        .padding(bottom = if (compact) 8.dp else 32.dp)) {
+                        PlayerTop(player, song, playing, page, lyrics, topInset, Modifier.weight(1f), credits) {
+                            show(Panel.Cover)
+                        }
+                        controls(page)
                     }
                 }
             }
-        } else {
-            Column(Modifier.align(Alignment.Center).widthIn(max = 560.dp).fillMaxSize()
-                .padding(bottom = if (compact) 8.dp else 32.dp)) {
-                PlayerTop(player, song, playing, panel, lyrics, topInset, Modifier.weight(1f), artwork, credits) {
-                    show(Panel.Cover)
-                }
-                controls(panel)
+        }
+        if (wide) {
+            Row(contentInset.fillMaxSize().padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(36.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Cover(player, song, playing, Modifier.weight(1f).fillMaxHeight())
+                pages(Modifier.weight(1f).widthIn(max = 560.dp).fillMaxHeight())
             }
+        } else {
+            pages(Modifier.fillMaxSize())
         }
     }
 }
@@ -231,14 +194,11 @@ private fun Backdrop() {
 @Composable
 private fun PlayerTop(
     player: PlayerViewModel, song: Song, playing: Boolean, panel: Panel, lyrics: Lyrics?,
-    topInset: Dp, modifier: Modifier, artwork: Modifier, credits: @Composable () -> Unit, closePanel: () -> Unit
+    topInset: Dp, modifier: Modifier, credits: @Composable () -> Unit, closePanel: () -> Unit
 ) {
     val progress by animateFloatAsState(if (panel == Panel.Cover) 0f else 1f,
         tween(430, easing = CubicBezierEasing(.32f, 0f, .16f, 1f)), label = "Fold cover")
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val cover = minOf(maxWidth, (maxHeight - 94.dp).coerceAtLeast(54.dp))
-        val top = ((maxHeight - cover - 76.dp) / 2).coerceAtLeast(0.dp)
-        val side = lerp(cover, 54.dp, progress)
         AnimatedVisibility(
             panel != Panel.Cover,
             modifier = Modifier.padding(top = 74.dp),
@@ -253,17 +213,20 @@ private fun PlayerTop(
             val bannerHeight = (maxHeight + topInset - 40.dp).coerceAtLeast(54.dp)
             val frame = Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
                 .offset {
-                    IntOffset(lerp((-30).dp, 0.dp, progress).roundToPx(), lerp(-topInset, 4.dp, progress).roundToPx())
+                    IntOffset(lerp(-playerGutter, 0.dp, progress).roundToPx(), lerp(-topInset, 4.dp, progress).roundToPx())
                 }
-                .size(lerp(maxWidth + 60.dp, 54.dp, progress), lerp(bannerHeight, 54.dp, progress))
+                .size(lerp(maxWidth + playerGutter * 2, 54.dp, progress), lerp(bannerHeight, 54.dp, progress))
                 .then(thumbTap)
-            Banner(player, song, progress, frame.then(artwork))
+            Banner(player, song, progress, frame)
         } else {
+            val cover = minOf(maxWidth, (maxHeight - 94.dp).coerceAtLeast(54.dp))
+            val top = ((maxHeight - cover - 76.dp) / 2).coerceAtLeast(0.dp)
+            val side = lerp(cover, 54.dp, progress)
             Cover(player, song, playing || panel != Panel.Cover,
                 Modifier.offset {
                     IntOffset(lerp((maxWidth - cover) / 2, 0.dp, progress).roundToPx(), lerp(top, 4.dp, progress).roundToPx())
                 }
-                    .size(side).then(thumbTap), artwork)
+                    .size(side).then(thumbTap))
         }
         Box(Modifier.padding(start = 68.dp * progress)
             .offset { IntOffset(0, lerp((maxHeight - 63.dp).coerceAtLeast(0.dp), 0.dp, progress).roundToPx()) }
@@ -298,14 +261,14 @@ private fun Banner(player: PlayerViewModel, song: Song, folded: Float, modifier:
 }
 
 @Composable
-private fun Cover(player: PlayerViewModel, song: Song, fullSize: Boolean, modifier: Modifier, artwork: Modifier) {
+private fun Cover(player: PlayerViewModel, song: Song, fullSize: Boolean, modifier: Modifier) {
     val scale by animateFloatAsState(if (fullSize) 1f else .84f, spring(.8f, 215f), label = "Sleeve")
     val shape = RoundedCornerShape(12.dp)
     val index by player.queueIndex.collectAsState()
     Box(modifier.trackSwipes(player), contentAlignment = Alignment.Center) {
         AnimatedContent(
             targetState = song to index, contentKey = { it.first.id },
-            modifier = Modifier.aspectRatio(1f).then(artwork).graphicsLayer { scaleX = scale; scaleY = scale }
+            modifier = Modifier.aspectRatio(1f).graphicsLayer { scaleX = scale; scaleY = scale }
                 .shadow(22.dp, shape).clip(shape),
             transitionSpec = {
                 val sign = if (targetState.second < initialState.second) -1 else 1
@@ -468,63 +431,26 @@ private fun LyricsContent(
     }
 }
 
-// Bring the thumbnail just inside the nearest clear edge before sharedBounds takes over.
-internal suspend fun LazyListState.revealPlayingItem(index: Int) {
-    scroll(MutatePriority.PreventUserInput) {
-        val info = layoutInfo
-        val rows = info.visibleItemsInfo
-        if (index !in 0 until info.totalItemsCount || rows.isEmpty()) return@scroll
-        val row = rows.firstOrNull { it.index == index }
-        // Item offsets are relative to the end of the top padding, which matches the blur width.
-        val bottom = info.viewportEndOffset - if (canScrollForward) info.beforeContentPadding else 0
-        if (row != null && row.offset >= 0 && row.offset + row.size <= bottom) return@scroll
-
-        val above = row?.let { it.offset < 0 } ?: (index < rows.first().index)
-        fun targetOffset(height: Int) = if (above) 0 else (bottom - height).coerceAtLeast(0)
-        val target = targetOffset(row?.size ?: rows.last().size)
-        val scope = LazyLayoutScrollScope(this@revealPlayingItem, this)
-        val distance = scope.calculateDistanceTo(index, -target).toFloat()
-        val screens = abs(distance) / info.viewportSize.height.coerceAtLeast(1)
-        val duration = (180 + 120 * screens).coerceAtMost(350f).roundToInt()
-        var consumed = 0f
-        animate(0f, distance, animationSpec = tween(duration, easing = LinearOutSlowInEasing)) { value, _ ->
-            consumed += scrollBy(value - consumed)
-        }
-        // Correct an estimate only if the measured thumbnail still intersects the blur.
-        val reached = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-        if (reached == null || reached.offset < 0 || reached.offset + reached.size > bottom) {
-            scope.snapToItem(index, -targetOffset(reached?.size ?: rows.last().size))
-        }
-    }
-}
-
 @Composable
 private fun Queue(
-    player: PlayerViewModel, visible: Boolean, returning: Boolean,
-    artwork: (@Composable (Int, Song) -> Modifier)? = null, close: () -> Unit
+    player: PlayerViewModel, visible: Boolean,
+    sidePanel: Boolean, modifier: Modifier, close: () -> Unit
 ) {
     val songs by player.queue.collectAsState()
     val index by player.queueIndex.collectAsState()
-    val sidePanel = artwork == null
     val edge = 28.dp
-    // Compose the current row immediately and keep the tapped row still while it expands.
+    // Compose the current row immediately and keep the tapped row still as the queue exits.
     val list = rememberLazyListState(initialFirstVisibleItemIndex = index.coerceAtLeast(0))
-    LaunchedEffect(index, visible, returning) {
-        if (!visible) return@LaunchedEffect
-        if (returning) {
-            list.revealPlayingItem(index)
-            close()
-        } else if (index in songs.indices) {
-            list.animateScrollToItem(index)
-        }
+    LaunchedEffect(index, visible) {
+        if (visible && index in songs.indices) list.animateScrollToItem(index)
     }
-    Column(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 560.dp)) {
+    Column(modifier.fillMaxSize().wrapContentWidth().widthIn(max = 560.dp)) {
         val shuffle by player.isShuffleEnabled.collectAsState()
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Playing next", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             ShuffleButton(shuffle, player::toggleShuffle)
         }
-        // Keep the current artwork clear of the blur from the first shared-transition frame.
+        // Keep the current artwork clear of the blur as the queue slides in.
         LazyColumn(Modifier.fillMaxWidth().scrollEdges(list, width = edge), state = list,
             contentPadding = PaddingValues(top = edge, bottom = if (sidePanel) 0.dp else 24.dp)) {
             itemsIndexed(songs, key = { i, song -> "$i-${song.id}" }) { i, song ->
@@ -543,7 +469,7 @@ private fun Queue(
                     SongListItem(song, player, {
                         player.playQueueIndex(i)
                         close()
-                    }, artworkModifier = artwork?.invoke(i, song) ?: Modifier,
+                    },
                         ink = Color.White, muted = Color.White.copy(.7f))
                 }
             }
