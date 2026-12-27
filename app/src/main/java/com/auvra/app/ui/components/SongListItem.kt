@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.auvra.app.data.model.Song
+import com.auvra.app.download.DownloadState
 import com.auvra.app.ui.screens.player.PlayerViewModel
 import com.auvra.app.ui.theme.ArrowCircleDown
 import com.auvra.app.ui.theme.MusicNote
@@ -71,13 +72,18 @@ fun DownloadButton(song: Song, player: PlayerViewModel, tint: Color = MaterialTh
     val states by player.downloadStates.collectAsState()
     val downloads by player.downloadedSongs.collectAsState()
     val state = states[song.id]
-    val downloaded = remember(song, downloads, state?.isComplete) {
-        song.url.startsWith("/") || song.url.startsWith("file:") || player.isSongDownloaded(song)
-    }
     Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
         if (state?.isDownloading == true) {
-            CircularProgressIndicator({ state.progress }, Modifier.size(21.dp), color = tint, strokeWidth = 2.dp)
+            val progress = (state as? DownloadState.Transferring)?.progress
+            if (progress == null) {
+                CircularProgressIndicator(Modifier.size(21.dp), color = tint, strokeWidth = 2.dp)
+            } else {
+                CircularProgressIndicator({ progress }, Modifier.size(21.dp), color = tint, strokeWidth = 2.dp)
+            }
         } else {
+            val downloaded = remember(song, downloads) {
+                song.url.startsWith("/") || song.url.startsWith("file:") || player.isSongDownloaded(song)
+            }
             IconButton(
                 enabled = !downloaded && song.highQualityDownloadUrl != null,
                 onClick = { player.downloadSong(song) }
@@ -85,12 +91,12 @@ fun DownloadButton(song: Song, player: PlayerViewModel, tint: Color = MaterialTh
                 Icon(
                     when {
                         downloaded -> Icons.Rounded.CheckCircle
-                        state?.error != null -> Icons.Rounded.Refresh
+                        state is DownloadState.Failed -> Icons.Rounded.Refresh
                         else -> Icons.Rounded.ArrowCircleDown
                     },
                     when {
                         downloaded -> "Downloaded"
-                        state?.error != null -> "Download failed, retry"
+                        state is DownloadState.Failed -> "Download failed, retry"
                         else -> "Download"
                     }, Modifier.size(23.dp), tint = tint
                 )

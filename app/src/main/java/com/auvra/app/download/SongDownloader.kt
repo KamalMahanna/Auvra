@@ -9,6 +9,7 @@ import androidx.core.app.NotificationCompat
 import com.auvra.app.data.model.Song
 import com.auvra.app.data.repository.DownloadRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,12 +27,13 @@ import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
 import org.jaudiotagger.tag.images.ArtworkFactory
 
-data class DownloadState(
-    val progress: Float = 0f,
-    val isDownloading: Boolean = false,
-    val isComplete: Boolean = false,
-    val error: String? = null
-)
+sealed interface DownloadState {
+    data class Transferring(val progress: Float?) : DownloadState
+    data object Saving : DownloadState
+    data class Failed(val message: String) : DownloadState
+
+    val isDownloading: Boolean get() = this !is Failed
+}
 
 @Singleton
 class SongDownloader @Inject constructor(
@@ -70,109 +72,82 @@ class SongDownloader @Inject constructor(
         }
         val file = downloadRepository.getFileForSong(song)
 
-        if (file.exists() && file.canRead()) {
-            Log.d(TAG, "downloadSong: song already downloaded and readable, file exists at '${file.absolutePath}'")
-            return@withContext true
-        }
-
-        val startState = DownloadState(isDownloading = true)
-        _downloadStates.update { it + (song.id to startState) }
-
         val tempFile = File(context.cacheDir, "temp_download_${song.id}.m4a")
-        if (tempFile.exists()) {
-            val deleted = tempFile.delete()
-            Log.d(TAG, "downloadSong: Cleaned up pre-existing temp file: $deleted")
-        }
-
+        val existing = file.exists() && file.canRead()
         try {
-            Log.d(TAG, "downloadSong: Downloading to temp file: ${tempFile.absolutePath} from URL: $downloadUrl")
-            val request = Request.Builder().url(downloadUrl).build()
-            val response = okHttpClient.newCall(request).execute()
-
-            if (!response.isSuccessful) {
-                Log.e(TAG, "downloadSong: Download request failed with HTTP ${response.code} for URL: $downloadUrl")
-                val errorState = (_downloadStates.value[song.id] ?: DownloadState()).copy(
-                    isDownloading = false,
-                    error = "Download failed: ${response.code}"
-                )
-                _downloadStates.update { it + (song.id to errorState) }
-                return@withContext false
+            if (!existing) {
+                _downloadStates.update { it + (song.id to DownloadState.Transferring(null)) }
+                transfer(song, downloadUrl, tempFile)
             }
 
-            val body = response.body
-            if (body == null) {
-                Log.e(TAG, "downloadSong: Response body is null")
-                val errorState = (_downloadStates.value[song.id] ?: DownloadState()).copy(
-                    isDownloading = false,
-                    error = "Empty response body"
-                )
-                _downloadStates.update { it + (song.id to errorState) }
-                return@withContext false
-            }
-
-            val totalBytes = body.contentLength()
-            var downloadedBytes = 0L
-            Log.d(TAG, "downloadSong: Response Content-Length = $totalBytes bytes")
-
-            FileOutputStream(tempFile).use { output ->
-                body.byteStream().use { input ->
-                    val buffer = ByteArray(8192)
-                    var bytesRead: Int
-
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        output.write(buffer, 0, bytesRead)
-                        downloadedBytes += bytesRead
-
-                        val progress = if (totalBytes > 0) {
-                            downloadedBytes.toFloat() / totalBytes.toFloat()
-                        } else 0f
-
-                        val progressState = (_downloadStates.value[song.id] ?: DownloadState(isDownloading = true)).copy(progress = progress)
-                        _downloadStates.update { it + (song.id to progressState) }
-                        updateNotification(song.name, (progress * 100).toInt())
-                    }
+            _downloadStates.update { it + (song.id to DownloadState.Saving) }
+            updateNotification(song.name, null, saving = true)
+            if (!existing) {
+                writeMetadataTags(tempFile, song)
+                file.parentFile?.mkdirs()
+                try {
+                    tempFile.copyTo(file, overwrite = true)
+                } catch (e: Exception) {
+                    file.delete()
+                    throw e
                 }
             }
 
-            Log.d(TAG, "downloadSong: Finished downloading file body ($downloadedBytes bytes). Writing metadata tags.")
-            // Write metadata and download/embed artwork
-            writeMetadataTags(tempFile, song)
-
-            Log.d(TAG, "downloadSong: Copying tagged file to final destination: ${file.absolutePath}")
-            file.parentFile?.mkdirs()
-            tempFile.copyTo(file, overwrite = true)
-            tempFile.delete()
-
-            Log.d(TAG, "downloadSong: Complete! Saved to ${file.absolutePath}")
-            val completeState = DownloadState(
-                progress = 1f,
-                isDownloading = false,
-                isComplete = true
-            )
-            _downloadStates.update { it + (song.id to completeState) }
-
+            downloadRepository.indexDownload(file)
+            _downloadStates.update { it - song.id }
             showCompleteNotification(song.name)
-            downloadRepository.refreshDownloadedSongs()
             true
+        } catch (e: CancellationException) {
+            _downloadStates.update { it - song.id }
+            notificationManager.cancel(NOTIFICATION_ID)
+            throw e
         } catch (e: Exception) {
-            Log.e(TAG, "downloadSong: Error during download/tagging", e)
-            if (tempFile.exists()) tempFile.delete()
-            if (file.exists()) file.delete()
-            val exceptionState = DownloadState(
-                isDownloading = false,
-                error = e.message
-            )
-            _downloadStates.update { it + (song.id to exceptionState) }
+            Log.e(TAG, "downloadSong: Error downloading or saving song", e)
+            _downloadStates.update { it + (song.id to DownloadState.Failed(e.message ?: "Download failed")) }
+            notificationManager.cancel(NOTIFICATION_ID)
             false
+        } finally {
+            tempFile.delete()
         }
     }
 
-    private fun updateNotification(songName: String, progress: Int) {
+    private fun transfer(song: Song, url: String, tempFile: File) {
+        val request = Request.Builder().url(url).build()
+        okHttpClient.newCall(request).execute().use { response ->
+            check(response.isSuccessful) { "Download failed: ${response.code}" }
+            val body = checkNotNull(response.body) { "Empty response body" }
+            val totalBytes = body.contentLength()
+            var downloadedBytes = 0L
+            var lastPercent = -1
+            updateNotification(song.name, null)
+            FileOutputStream(tempFile).use { output ->
+                val input = body.byteStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val bytesRead = input.read(buffer)
+                    if (bytesRead == -1) break
+                    output.write(buffer, 0, bytesRead)
+                    downloadedBytes += bytesRead
+                    if (totalBytes <= 0 || downloadedBytes >= totalBytes) continue
+
+                    val progress = downloadedBytes.toFloat() / totalBytes
+                    val percent = (progress * 100).toInt()
+                    if (percent != lastPercent) {
+                        lastPercent = percent
+                        _downloadStates.update { it + (song.id to DownloadState.Transferring(progress)) }
+                        updateNotification(song.name, percent)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateNotification(songName: String, progress: Int?, saving: Boolean = false) {
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Downloading")
+            .setContentTitle(if (saving) "Saving" else "Downloading")
             .setContentText(songName)
-            .setProgress(100, progress, false)
+            .setProgress(100, progress ?: 0, progress == null)
             .setOngoing(true)
             .setSilent(true)
             .build()
